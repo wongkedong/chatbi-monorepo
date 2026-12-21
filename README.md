@@ -863,6 +863,21 @@ pytest tests/phase4/test_phase4_accuracy.py -v
 pytest tests/phase4/test_phase4_perf.py -v          # 自动生成 docs/phase_4/PHASE4_TEST_REPORT.md
 python scripts/phase4_datagen/load_pg_ck.py --restore-lite
 
+# Phase 8（feat/s2sql-ab-engine）：DSL / S2SQL 双引擎、两段式 parse/execute、脱敏记忆回流与 100 题 AB 评测
+pytest ChatbiPlatform/cokecatalog/tests/test_phase8_two_stage.py -q
+pytest ChatbiPlatform/cokeai/tests/test_phase8_s2sql_parser.py -q
+pytest ChatbiPlatform/cokecatalog/tests/test_phase8_s2sql_translator.py -q
+cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+LLM_MODE=mock docker compose up --build -d
+pytest tests/e2e/test_phase8_e2e.py tests/e2e/test_phase7b_e2e.py -v
+
+# Phase 8 Task 5：100 题 4 组 AB 对照（A1/A2/B1/B2），需先灌入 Phase 4 11.2 万行离线数据集与元数据包
+python scripts/phase4_datagen/load_pg_ck.py --reset
+python scripts/phase4_datagen/apply_meta_bundle.py
+python tests/phase8_ab/build_adhoc_ground_truth.py
+python tests/phase8_ab/run_ab_benchmark.py          # 自动产出 docs/phase_8/AB_DECISION_REPORT.md
+python scripts/phase4_datagen/load_pg_ck.py --restore-lite
+
 # Phase 6B：混合 RAG / ES 8.x 多版本 Alias 留优 / 图拓扑补全 / 离线评测与微调模板
 pytest ChatbiPlatform/cokecatalog/tests/test_phase6b_index_version.py -q
 pytest ChatbiPlatform/cokeai/tests/test_phase6b_embedding_rerank.py -q
@@ -872,5 +887,16 @@ cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run bu
 LLM_MODE=mock docker compose up --build -d
 pytest tests/e2e/test_phase6b_e2e.py tests/e2e/test_phase6a_e2e.py -v
 ```
+
+### Phase 8 双引擎与 AB 能力说明（`feat/s2sql-ab-engine`）
+
+- **两段式接口**：
+  - `POST /api/v1/query/parse`：只做语义解析、S2SQL 翻译/确定性编译并持久化 `query_parse_artifact`，不执行数仓查询；
+  - `POST /api/v1/query/execute`：校验 `query_id + parse_id` 与当前用户归属后执行持久化安全物理 SQL，完成脱敏前置、字典回译、图表与 NLG 总结；
+  - 既有 `POST /api/v1/query/ask/stream` 保持兼容，支持可选 `force_engine_mode`（`DSL | S2SQL | AUTO`）与 `force_sc_votes`（`1 | 3 | 5`）。
+- **前端管理员调试与审核**：
+  - `ChatView.vue` 对 `ADMIN` 角色展示紧凑开关 `引擎: 默认路由 / DSL / S2SQL` 与 `投票: 1x / 3x`；`CaliberCapsule.vue` 的专家白盒新增「SQL 演化链路」Tab（原始 S2SQL → 规则修正 S2SQL → 最终物理执行 SQL，并显示 OnePassSC 共识度）。
+  - `ModelOpsView.vue` 路由配置支持 `engine_mode` 与 `sc_votes`，离线评测/线上 AB 图表按 `model_version × engine_mode` 对比，并新增「自动记忆审核箱（PENDING）」Tab（`GET /api/v1/modelops/memories`、`POST /api/v1/modelops/memories/{memory_id}/approve|reject`）。
+- **100 题 AB 报告**：`python tests/phase8_ab/run_ab_benchmark.py` 运行 A1（DSL+1路）、A2（DSL+3路+修正）、B1（S2SQL+1路+修正）、B2（S2SQL+3路+修正）4 组对照，输出 `docs/phase_8/AB_DECISION_REPORT.md`，包含 80 题标准集 + 20 题高阶加难题准确率、SQL 编译通过率、P50/P95 延迟、平均 Token 与安全红线核查。
 
 > 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。

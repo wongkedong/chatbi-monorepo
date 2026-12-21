@@ -1,0 +1,315 @@
+{
+  "version": "1.0.0",
+  "seed": 20261220,
+  "dataset": "phase4_offline",
+  "question_count": 20,
+  "category_distribution": {
+    "having_composite_filter": 5,
+    "case_when_conditional_ratio": 5,
+    "multi_level_agg_global_avg": 5,
+    "complex_multi_condition_ck_slippage": 5
+  },
+  "description": "Phase 8 20 题高阶即席加难题：HAVING 复合过滤、CASE WHEN 条件占比、多层聚合/全局均值比较、ClickHouse 滑点分档多条件组合",
+  "questions": [
+    {
+      "qid": "X001",
+      "category": "having_composite_filter",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各销售渠道的申购总金额和平均单笔申购金额，筛选申购总金额大于5000万元且平均单笔大于250万元的渠道",
+      "reference_sql": "SELECT channel AS \"销售渠道\", COUNT(*) AS \"申购笔数\", ROUND(SUM(amount), 2) AS \"申购总金额\", ROUND(AVG(amount), 2) AS \"平均单笔金额\" FROM dwd_prod_flow_detail WHERE trade_date = DATE '2026-12-18' AND flow_type = 'SUBSCRIBE' GROUP BY channel HAVING SUM(amount) > 50000000 AND AVG(amount) > 2500000 ORDER BY \"申购总金额\" DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X002",
+      "category": "having_composite_filter",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各交易台的赎回总金额和平均单笔赎回金额，筛选赎回总金额大于1500万元且赎回笔数不少于10笔的交易台",
+      "reference_sql": "SELECT desk_id AS \"交易台\", COUNT(*) AS \"赎回笔数\", ROUND(SUM(amount),2) AS \"赎回总金额\", ROUND(AVG(amount),2) AS \"平均单笔赎回金额\" FROM dwd_prod_flow_detail WHERE trade_date=DATE '2026-12-18' AND flow_type='REDEEM' GROUP BY desk_id HAVING SUM(amount) > 15000000 AND COUNT(*) >= 10 ORDER BY \"赎回总金额\" DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X003",
+      "category": "having_composite_filter",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计各产品类型的产品数量、平均管理费率和平均最低申购金额，筛选产品数量不少于20只且平均管理费率大于0.8%的产品类型",
+      "reference_sql": "SELECT prod_type AS \"产品类型\", COUNT(*) AS \"产品数量\", ROUND((AVG(management_fee_rate)*100)::numeric, 2) AS \"平均管理费率百分比\", ROUND(AVG(min_purchase_amount),2) AS \"平均最低申购金额\" FROM dwd_prod_info GROUP BY prod_type HAVING COUNT(*) >= 20 AND AVG(management_fee_rate) > 0.008 ORDER BY \"产品数量\" DESC LIMIT 10",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X004",
+      "category": "having_composite_filter",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各限额类型的限额数量、占用敞口亿元与平均占用敞口，筛选占用敞口合计大于25亿元且限额数量不少于3个的限额类型",
+      "reference_sql": "SELECT r.limit_type AS \"限额类型\", COUNT(DISTINCT u.limit_id) AS \"限额数量\", ROUND(SUM(u.used_exposure)/100000000.0, 2) AS \"占用敞口亿元\", ROUND(AVG(u.used_exposure),2) AS \"平均占用敞口\" FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id = u.limit_id WHERE u.trade_date = DATE '2026-12-18' GROUP BY r.limit_type HAVING SUM(u.used_exposure) > 2500000000 AND COUNT(DISTINCT u.limit_id) >= 3 ORDER BY \"占用敞口亿元\" DESC",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X005",
+      "category": "having_composite_filter",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-14至2026-12-18各申购赎回部门的流水总金额和平均单笔金额，筛选流水总金额大于5亿元且平均单笔大于250万元的部门",
+      "reference_sql": "SELECT dept_code AS \"部门\", COUNT(*) AS \"流水笔数\", ROUND(SUM(amount),2) AS \"流水总金额\", ROUND(AVG(amount),2) AS \"平均单笔金额\" FROM dwd_prod_flow_detail WHERE trade_date BETWEEN DATE '2026-12-14' AND DATE '2026-12-18' AND flow_type IN ('SUBSCRIBE','REDEEM') GROUP BY dept_code HAVING SUM(amount) > 500000000 AND AVG(amount) > 2500000 ORDER BY \"流水总金额\" DESC",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X006",
+      "category": "case_when_conditional_ratio",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各限额类型的监控总次数、超限次数与超限占比，使用率大于等于100%计为超限且限额上限为0不计入超限，保留监控次数不少于10次的限额类型",
+      "reference_sql": "SELECT r.limit_type AS \"限额类型\", COUNT(*) AS \"总监控次数\", SUM(CASE WHEN r.limit_cap > 0 AND u.used_exposure / r.limit_cap >= 1.0 THEN 1 ELSE 0 END) AS \"超限次数\", ROUND(SUM(CASE WHEN r.limit_cap > 0 AND u.used_exposure / r.limit_cap >= 1.0 THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(*),0), 2) AS \"超限占比\" FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id=u.limit_id WHERE u.trade_date = DATE '2026-12-18' GROUP BY r.limit_type HAVING COUNT(*) >= 10 ORDER BY \"超限占比\" DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X007",
+      "category": "case_when_conditional_ratio",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计各产品类型的产品总数、中高风险产品数与中高风险占比，风险等级R3及R4计为中高风险，保留产品总数不少于10只的产品类型",
+      "reference_sql": "SELECT m.prod_type AS \"产品类型\", COUNT(*) AS \"产品总数\", SUM(CASE WHEN m.risk_level IN ('R3','R4') THEN 1 ELSE 0 END) AS \"中高风险产品数\", ROUND(SUM(CASE WHEN m.risk_level IN ('R3','R4') THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS \"中高风险占比\" FROM dwd_prod_info m GROUP BY m.prod_type HAVING COUNT(*) >= 10 ORDER BY \"中高风险占比\" DESC",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X008",
+      "category": "case_when_conditional_ratio",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各交易台的估值记录数、平均权益仓位百分比与平均杠杆率百分比，筛选平均权益仓位大于50%的交易台",
+      "reference_sql": "SELECT v.desk_id AS \"交易台\", COUNT(*) AS \"估值记录数\", ROUND((AVG(v.equity_position_ratio)*100)::numeric, 2) AS \"平均权益仓位百分比\", ROUND((AVG(v.leverage_ratio)*100)::numeric, 2) AS \"平均杠杆率百分比\" FROM dws_prod_val_daily v WHERE v.trade_date = DATE '2026-12-18' GROUP BY v.desk_id HAVING AVG(v.equity_position_ratio) > 0.5 ORDER BY \"平均权益仓位百分比\" DESC",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X009",
+      "category": "case_when_conditional_ratio",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各部门的产品台日资金流记录数、零流入记录数与净流入为正占比",
+      "reference_sql": "SELECT dept_code AS \"部门\", COUNT(*) AS \"产品台日记录数\", SUM(CASE WHEN inflow_amount = 0 THEN 1 ELSE 0 END) AS \"零流入记录数\", ROUND(SUM(CASE WHEN net_flow > 0 THEN 1 ELSE 0 END)*100.0/NULLIF(COUNT(*),0),2) AS \"净流入为正占比\" FROM dws_trade_flow_daily WHERE trade_date = toDate('2026-12-18') GROUP BY dept_code ORDER BY dept_code",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X010",
+      "category": "case_when_conditional_ratio",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各交易台的成交笔数、买入笔数、买入占比与高滑点成交金额，滑点大于5bp计为高滑点",
+      "reference_sql": "SELECT desk_id AS \"交易台\", COUNT(*) AS \"成交笔数\", SUM(CASE WHEN side='BUY' THEN 1 ELSE 0 END) AS \"买入笔数\", ROUND(SUM(CASE WHEN side='BUY' THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS \"买入占比\", ROUND(SUM(CASE WHEN slippage_bps > 5 THEN trade_amount ELSE 0 END),2) AS \"高滑点成交金额\" FROM dwd_trade_execution WHERE trade_date = toDate('2026-12-18') GROUP BY desk_id ORDER BY \"买入占比\" DESC",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X011",
+      "category": "multi_level_agg_global_avg",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各产品类型中持仓份额高于同类型平均水平的产品代码、产品类型与持仓份额",
+      "reference_sql": "WITH latest AS (SELECT v.prod_code, m.prod_type, v.holding_share, AVG(v.holding_share) OVER (PARTITION BY m.prod_type) AS type_avg FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = DATE '2026-12-18') SELECT prod_code AS \"产品代码\", prod_type AS \"产品类型\", ROUND(holding_share::numeric, 2) AS \"持仓份额\", ROUND(type_avg::numeric, 2) AS \"同类型平均份额\" FROM latest WHERE holding_share > type_avg ORDER BY \"持仓份额\" DESC LIMIT 30",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X012",
+      "category": "multi_level_agg_global_avg",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18资产规模高于全体产品平均资产规模的产品代码与资产规模",
+      "reference_sql": "WITH avg_all AS (SELECT AVG(aum) AS global_avg FROM dws_prod_val_daily WHERE trade_date = DATE '2026-12-18') SELECT v.prod_code AS \"产品代码\", ROUND(v.aum::numeric,2) AS \"资产规模\" FROM dws_prod_val_daily v CROSS JOIN avg_all a WHERE v.trade_date = DATE '2026-12-18' AND v.aum > a.global_avg ORDER BY v.aum DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X013",
+      "category": "multi_level_agg_global_avg",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-14至2026-12-18各限额编号周均占用敞口高于所属限额类型均值的前20条限额记录",
+      "reference_sql": "WITH usage_stats AS (SELECT r.limit_type, u.limit_id, AVG(u.used_exposure) AS avg_used FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id = u.limit_id WHERE u.trade_date BETWEEN DATE '2026-12-14' AND DATE '2026-12-18' GROUP BY r.limit_type, u.limit_id), type_avg AS (SELECT limit_type, AVG(avg_used) AS type_avg_used FROM usage_stats GROUP BY limit_type) SELECT s.limit_type AS \"限额类型\", s.limit_id AS \"限额编号\", ROUND(s.avg_used::numeric,2) AS \"周均占用敞口\", ROUND(t.type_avg_used::numeric,2) AS \"类型均值\" FROM usage_stats s JOIN type_avg t ON s.limit_type = t.limit_type WHERE s.avg_used > t.type_avg_used ORDER BY \"周均占用敞口\" DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X014",
+      "category": "multi_level_agg_global_avg",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-17各基金经理平均近1月收益率高于全体基金经理均值的前20名基金经理",
+      "reference_sql": "WITH mgr_avg AS (SELECT manager_id, AVG(return_1m) AS avg_return FROM dws_prod_perf_daily WHERE trade_date = DATE '2026-12-17' GROUP BY manager_id), global_avg AS (SELECT AVG(avg_return) AS global_avg FROM mgr_avg) SELECT m.manager_id AS \"基金经理编码\", ROUND(m.avg_return::numeric,4) AS \"平均近1月收益率\", ROUND(g.global_avg::numeric,4) AS \"全体经理均值\" FROM mgr_avg m CROSS JOIN global_avg g WHERE m.avg_return > g.global_avg ORDER BY m.avg_return DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X015",
+      "category": "multi_level_agg_global_avg",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各一级行业证券成交金额高于行业平均成交金额的前20只证券",
+      "reference_sql": "WITH sec_amount AS (SELECT sec_code, SUM(trade_amount) AS total_amount FROM dwd_trade_execution WHERE trade_date = toDate('2026-12-18') GROUP BY sec_code), sec_ind AS (SELECT s.sec_code AS sec_code, i.industry_l1 AS industry_l1, s.total_amount AS total_amount FROM sec_amount s INNER JOIN dim_security_info i ON s.sec_code = i.sec_code), industry_avg AS (SELECT industry_l1, AVG(total_amount) AS avg_amount FROM sec_ind GROUP BY industry_l1) SELECT si.sec_code AS \"证券代码\", si.industry_l1 AS \"一级行业\", ROUND(si.total_amount,2) AS \"成交金额\", ROUND(ia.avg_amount,2) AS \"行业平均成交金额\" FROM sec_ind si INNER JOIN industry_avg ia ON si.industry_l1 = ia.industry_l1 WHERE si.total_amount > ia.avg_amount ORDER BY si.total_amount DESC LIMIT 20",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X016",
+      "category": "complex_multi_condition_ck_slippage",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各交易台按滑点分档的成交笔数、成交金额与手续费，滑点大于10bp为高滑点、0至10bp为正常滑点、小于0bp为负滑点，保留成交笔数不少于10笔且单笔成交金额不低于10万元的分档",
+      "reference_sql": "SELECT desk_id AS \"交易台\", CASE WHEN slippage_bps > 10 THEN '高滑点' WHEN slippage_bps >= 0 THEN '正常滑点' ELSE '负滑点' END AS \"滑点分档\", COUNT(*) AS \"成交笔数\", ROUND(SUM(trade_amount), 2) AS \"成交金额\", ROUND(SUM(fee_amount), 2) AS \"手续费\" FROM dwd_trade_execution WHERE trade_date = toDate('2026-12-18') AND trade_amount >= 100000 GROUP BY desk_id, CASE WHEN slippage_bps > 10 THEN '高滑点' WHEN slippage_bps >= 0 THEN '正常滑点' ELSE '负滑点' END HAVING COUNT(*) >= 10 ORDER BY \"交易台\" ASC, \"成交笔数\" DESC LIMIT 40",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X017",
+      "category": "complex_multi_condition_ck_slippage",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-14至2026-12-18各交易渠道与部门在高滑点大于15bp且大额大于500万元条件下的成交笔数、占比与金额，保留总成交笔数不少于50笔的组合",
+      "reference_sql": "SELECT trade_channel AS \"交易渠道\", dept_code AS \"部门\", COUNT(*) AS \"总成交笔数\", SUM(CASE WHEN slippage_bps > 15 AND trade_amount > 5000000 THEN 1 ELSE 0 END) AS \"高滑点大额笔数\", ROUND(SUM(CASE WHEN slippage_bps > 15 AND trade_amount > 5000000 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS \"高滑点大额占比\", ROUND(SUM(CASE WHEN slippage_bps > 15 AND trade_amount > 5000000 THEN trade_amount ELSE 0 END), 2) AS \"高滑点大额成交金额\" FROM dwd_trade_execution WHERE trade_date >= toDate('2026-12-14') AND trade_date <= toDate('2026-12-18') GROUP BY trade_channel, dept_code HAVING COUNT(*) >= 50 ORDER BY \"高滑点大额占比\" DESC LIMIT 30",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X018",
+      "category": "complex_multi_condition_ck_slippage",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各交易台与产品代码买入成交金额高于卖出成交金额且高滑点大于5bp笔数至少1笔的组合",
+      "reference_sql": "SELECT desk_id AS \"交易台\", prod_code AS \"产品代码\", ROUND(SUM(IF(side = 'BUY', trade_amount, 0)), 2) AS \"买入成交金额\", ROUND(SUM(IF(side = 'SELL', trade_amount, 0)), 2) AS \"卖出成交金额\", SUM(IF(slippage_bps > 5, 1, 0)) AS \"高滑点笔数\" FROM dwd_trade_execution WHERE trade_date = toDate('2026-12-18') GROUP BY desk_id, prod_code HAVING SUM(IF(side = 'BUY', trade_amount, 0)) > SUM(IF(side = 'SELL', trade_amount, 0)) AND SUM(IF(slippage_bps > 5, 1, 0)) >= 1 ORDER BY \"买入成交金额\" DESC LIMIT 30",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X019",
+      "category": "complex_multi_condition_ck_slippage",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-14至2026-12-18各交易员与交易台成交笔数不少于10笔、平均滑点介于2至8bp且高滑点大于10bp占比超过10%的记录",
+      "reference_sql": "SELECT trader_id AS \"交易员编码\", desk_id AS \"交易台\", COUNT(*) AS \"成交笔数\", ROUND(AVG(slippage_bps), 2) AS \"平均滑点bps\", SUM(CASE WHEN slippage_bps > 10 THEN 1 ELSE 0 END) AS \"高滑点笔数\", ROUND(SUM(CASE WHEN slippage_bps > 10 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) AS \"高滑点占比\" FROM dwd_trade_execution WHERE trade_date BETWEEN toDate('2026-12-14') AND toDate('2026-12-18') GROUP BY trader_id, desk_id HAVING COUNT(*) >= 10 AND AVG(slippage_bps) BETWEEN 2 AND 8 AND SUM(CASE WHEN slippage_bps > 10 THEN 1 ELSE 0 END) * 100.0 / COUNT(*) > 10 ORDER BY \"高滑点占比\" DESC LIMIT 30",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    },
+    {
+      "qid": "X020",
+      "category": "complex_multi_condition_ck_slippage",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "expect_behavior": "DATA_MATCH",
+      "question": "统计2026-12-18各部门与产品代码的大额大于1000万元且高滑点大于8bp的成交笔数、其余成交笔数与大额高滑点成交金额，保留至少1笔大额高滑点成交的组合",
+      "reference_sql": "SELECT dept_code AS \"部门\", prod_code AS \"产品代码\", COUNT(*) AS \"成交笔数\", SUM(CASE WHEN trade_amount > 10000000 AND slippage_bps > 8 THEN 1 ELSE 0 END) AS \"大额高滑点笔数\", SUM(CASE WHEN trade_amount <= 10000000 OR slippage_bps <= 8 THEN 1 ELSE 0 END) AS \"其余成交笔数\", ROUND(SUM(CASE WHEN trade_amount > 10000000 AND slippage_bps > 8 THEN trade_amount ELSE 0 END), 2) AS \"大额高滑点成交金额\" FROM dwd_trade_execution WHERE trade_date = toDate('2026-12-18') GROUP BY dept_code, prod_code HAVING SUM(CASE WHEN trade_amount > 10000000 AND slippage_bps > 8 THEN 1 ELSE 0 END) >= 1 ORDER BY \"大额高滑点笔数\" DESC, \"大额高滑点成交金额\" DESC LIMIT 30",
+      "tags": [
+        "phase8",
+        "adhoc",
+        "complex"
+      ]
+    }
+  ]
+}

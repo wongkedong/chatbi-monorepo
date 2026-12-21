@@ -2673,6 +2673,7 @@ async def _generate_dsl_vote_payload(
     prompt_mode: str,
     vote_index: int,
     telemetry_out: dict[str, Any] | None = None,
+    followup_mode: bool = False,
 ) -> dict[str, Any] | None:
     settings = get_settings()
     try:
@@ -2691,6 +2692,15 @@ async def _generate_dsl_vote_payload(
                 telemetry_out=telemetry_out,
                 value_grounding=grounding,
             )
+        elif followup_mode and previous_payload is not None:
+            try:
+                dsl, _notes = _apply_mock_followup(
+                    question, previous_payload, recalled_pools, domains
+                )
+            except Exception:  # noqa: BLE001 - 增量规则未命中时回退单轮 Mock 解析
+                dsl = _call_parse_dsl_mock(
+                    question, recalled_pools, domains, grounding
+                )
         else:
             dsl = _call_parse_dsl_mock(question, recalled_pools, domains, grounding)
         payload = dsl.model_dump(mode="json")
@@ -2718,6 +2728,7 @@ async def _apply_dsl_consensus(
 ) -> None:
     """DSL 引擎多路规范化共识投票（A2 对照组）：max_votes / total_votes。"""
     vote_count = max(2, int(sc_votes or 1))
+    followup_mode = str(getattr(result, "intent_type", "") or "").upper() == "MODIFY_PREVIOUS"
     payloads: list[dict[str, Any] | None] = [
         _apply_dsl_drift_hook(0, result.dsl.model_dump(mode="json"))
     ]
@@ -2737,6 +2748,7 @@ async def _apply_dsl_consensus(
                     prompt_mode=prompt_mode,
                     vote_index=index,
                     telemetry_out=telemetry_out,
+                    followup_mode=followup_mode,
                 )
                 for index in range(1, vote_count)
             ]
