@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import json
 import logging
+import os
 import re
+from collections import Counter
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -35,6 +38,8 @@ from app.services import (
     prompt_builder,
     recall_service,
     rewrite_service,
+    s2sql_parser,
+    s2sql_prompt_builder,
     value_grounding_service,
 )
 
@@ -103,6 +108,60 @@ class ParseDslTurnResult:
     value_grounding: ValueGroundingResult | None = None
     role_options: list[Any] = field(default_factory=list)
     entity_value: str | None = None
+    # Phase 8：双引擎策略、OnePassSC 自洽投票与三段 SQL 演化字段
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
+    rule_corrections: list[str] = field(default_factory=list)
+
+
+# Phase 8 Mock 多路 DSL 投票漂移钩子（支撑 A2 对照组单测）
+MOCK_DSL_DRIFT_VOTE_INDEX: int | None = None
+MOCK_DSL_DRIFT_HOOK: Any = None
+
+
+def configure_dsl_mock_simulation(
+    *,
+    drift_vote_index: int | None = None,
+    drift_hook: Any = None,
+) -> None:
+    """配置 Mock 模式下多路 DSL 投票的漂移注入钩子（单测用）。"""
+    global MOCK_DSL_DRIFT_VOTE_INDEX, MOCK_DSL_DRIFT_HOOK
+    MOCK_DSL_DRIFT_VOTE_INDEX = drift_vote_index
+    MOCK_DSL_DRIFT_HOOK = drift_hook
+
+
+def reset_dsl_mock_simulation() -> None:
+    configure_dsl_mock_simulation()
+
+
+def _normalize_engine_mode(value: Any) -> str:
+    mode = str(value or "DSL").strip().upper()
+    if mode == "AUTO":
+        return "DSL"
+    return mode if mode in {"DSL", "S2SQL"} else "DSL"
+
+
+def _normalize_sc_votes(value: Any) -> int:
+    try:
+        votes = int(value or 1)
+    except (TypeError, ValueError):
+        votes = 1
+    return max(1, min(9, votes))
+
+
+def _resolve_engine_settings(
+    route: dict[str, Any] | None,
+    engine_mode: Any = None,
+    sc_votes: Any = None,
+) -> tuple[str, int]:
+    """显式入参优先，否则回退所选模型路由配置（默认 DSL / 1）。"""
+    route = route or {}
+    raw_mode = engine_mode if engine_mode not in {None, ""} else route.get("engine_mode")
+    raw_votes = sc_votes if sc_votes not in {None, ""} else route.get("sc_votes")
+    return _normalize_engine_mode(raw_mode), _normalize_sc_votes(raw_votes)
 
 
 # ---------------------------------------------------------------------------
@@ -2532,6 +2591,224 @@ async def _parse_dsl_with_intent_core(
     )
 
 
+def _dsl_payload_key(payload: dict[str, Any]) -> str:
+    return json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
+
+
+def _call_parse_dsl_mock(
+    question: str,
+    recalled_pools: list[dict[str, Any]],
+    domains: list[dict[str, Any]] | None,
+    grounding: ValueGroundingResult | None,
+) -> QueryDSL:
+    kwargs: dict[str, Any] = {}
+    try:
+        params = inspect.signature(_parse_dsl_mock).parameters
+        accepts_var_kw = any(
+            item.kind == inspect.Parameter.VAR_KEYWORD for item in params.values()
+        )
+        if accepts_var_kw or "domains" in params:
+            kwargs["domains"] = domains
+        if accepts_var_kw or "grounding" in params:
+            kwargs["grounding"] = grounding
+    except (TypeError, ValueError):
+        kwargs = {"domains": domains, "grounding": grounding}
+    return _parse_dsl_mock(question, recalled_pools, **kwargs)
+
+
+def _dsl_drift_index() -> int | None:
+    if MOCK_DSL_DRIFT_VOTE_INDEX is not None:
+        return int(MOCK_DSL_DRIFT_VOTE_INDEX)
+    raw = str(os.getenv("S2SQL_MOCK_DSL_DRIFT_VOTE_INDEX", "") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    if str(os.getenv("S2SQL_MOCK_DRIFT", "") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return 1
+    return None
+
+
+def _apply_dsl_drift_hook(
+    vote_index: int, payload: dict[str, Any]
+) -> dict[str, Any]:
+    index = _dsl_drift_index()
+    hook = MOCK_DSL_DRIFT_HOOK
+    if index is None and hook is None:
+        return payload
+    target_index = index if index is not None else 1
+    if vote_index != target_index:
+        return payload
+    if hook is not None:
+        try:
+            mutated = hook(vote_index, copy.deepcopy(payload))
+            if isinstance(mutated, dict):
+                return mutated
+        except Exception as exc:  # noqa: BLE001 - 仿真钩子异常不阻断投票
+            logger.warning("Mock DSL 投票漂移钩子执行失败：%s", exc)
+    mutated = copy.deepcopy(payload)
+    try:
+        mutated["limit"] = int(mutated.get("limit") or 1000) + 1
+    except (TypeError, ValueError):
+        mutated["limit"] = 1001
+    return mutated
+
+
+async def _generate_dsl_vote_payload(
+    question: str,
+    recalled_pools: list[dict[str, Any]],
+    *,
+    domains: list[dict[str, Any]] | None,
+    few_shots: list[dict[str, Any]] | None,
+    previous_payload: dict[str, Any] | None,
+    previous_question: str | None,
+    history_brief: Any,
+    grounding: ValueGroundingResult | None,
+    route: dict[str, Any],
+    prompt_mode: str,
+    vote_index: int,
+    telemetry_out: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    settings = get_settings()
+    try:
+        await asyncio.sleep(0)
+        if settings.LLM_MODE == "openai":
+            dsl = await _parse_dsl_with_openai(
+                question,
+                recalled_pools,
+                domains=domains,
+                few_shots=few_shots,
+                previous_dsl=previous_payload,
+                previous_question=previous_question,
+                history_brief=history_brief,
+                prompt_mode=prompt_mode,
+                route=route,
+                telemetry_out=telemetry_out,
+                value_grounding=grounding,
+            )
+        else:
+            dsl = _call_parse_dsl_mock(question, recalled_pools, domains, grounding)
+        payload = dsl.model_dump(mode="json")
+        return _apply_dsl_drift_hook(vote_index, payload)
+    except Exception as exc:  # noqa: BLE001 - 单路失败计入总票数但不产出有效票
+        logger.warning("DSL 第 %s 路投票生成失败：%s", vote_index, exc)
+        return None
+
+
+async def _apply_dsl_consensus(
+    result: ParseDslTurnResult,
+    question: str,
+    recalled_pools: list[dict[str, Any]],
+    *,
+    domains: list[dict[str, Any]] | None,
+    few_shots: list[dict[str, Any]] | None,
+    previous_payload: dict[str, Any] | None,
+    previous_question: str | None,
+    history_brief: Any,
+    grounding: ValueGroundingResult | None,
+    route: dict[str, Any],
+    prompt_mode: str,
+    sc_votes: int,
+    telemetry_out: dict[str, Any] | None = None,
+) -> None:
+    """DSL 引擎多路规范化共识投票（A2 对照组）：max_votes / total_votes。"""
+    vote_count = max(2, int(sc_votes or 1))
+    payloads: list[dict[str, Any] | None] = [
+        _apply_dsl_drift_hook(0, result.dsl.model_dump(mode="json"))
+    ]
+    if vote_count > 1:
+        extra = await asyncio.gather(
+            *[
+                _generate_dsl_vote_payload(
+                    question,
+                    recalled_pools,
+                    domains=domains,
+                    few_shots=few_shots,
+                    previous_payload=previous_payload,
+                    previous_question=previous_question,
+                    history_brief=history_brief,
+                    grounding=grounding,
+                    route=route,
+                    prompt_mode=prompt_mode,
+                    vote_index=index,
+                    telemetry_out=telemetry_out,
+                )
+                for index in range(1, vote_count)
+            ]
+        )
+        payloads.extend(extra)
+    keyed: list[tuple[str, dict[str, Any]]] = []
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        keyed.append((_dsl_payload_key(payload), payload))
+    if not keyed:
+        return
+    counts = Counter(key for key, _ in keyed)
+    max_votes = max(counts.values())
+    winner_key = next(
+        key for key, _ in keyed if counts[key] == max_votes
+    )
+    winner_payload = next(payload for key, payload in keyed if key == winner_key)
+    result.dsl = QueryDSL.model_validate(winner_payload)
+    if result.dsl.value_grounding is None and result.value_grounding is not None:
+        result.dsl.value_grounding = result.value_grounding
+    if not result.role_options and result.dsl.role_options:
+        result.role_options = list(result.dsl.role_options)
+    if result.entity_value is None:
+        result.entity_value = result.dsl.entity_value
+    result.sc_consensus_score = round(max_votes / vote_count, 2)
+    result.sc_votes = vote_count
+
+
+async def _apply_s2sql_strategy(
+    result: ParseDslTurnResult,
+    question: str,
+    recalled_pools: list[dict[str, Any]],
+    *,
+    few_shots: list[dict[str, Any]] | None,
+    domains: list[dict[str, Any]] | None,
+    sc_votes: int,
+    telemetry_out: dict[str, Any] | None = None,
+) -> None:
+    """S2SQL 引擎策略：结果 DSL 为 READY 时执行两轮 S2SQL 解析与 OnePassSC 投票。"""
+    if result.dsl.status != "READY":
+        return
+    try:
+        s2_result = await s2sql_parser.parse_s2sql(
+            question,
+            recalled_pools,
+            few_shots=few_shots,
+            domains=domains,
+            value_grounding=result.value_grounding,
+            sc_votes=sc_votes,
+            engine_mode="S2SQL",
+        )
+    except Exception as exc:  # noqa: BLE001 - S2SQL 生成失败不阻断已产出的 DSL 兜底
+        logger.warning("S2SQL 解析失败，保留 DSL 结果：%s", exc)
+        return
+    if hasattr(s2_result, "parsed_s2sql"):
+        result.parsed_s2sql = s2_result.parsed_s2sql
+        result.corrected_s2sql = s2_result.corrected_s2sql
+        result.sc_consensus_score = s2_result.sc_consensus_score
+        result.rule_corrections = list(s2_result.rule_corrections or [])
+        if telemetry_out is not None:
+            if int(getattr(s2_result, "prompt_tokens", 0) or 0) > 0:
+                telemetry_out["prompt_tokens"] = int(s2_result.prompt_tokens)
+            if int(getattr(s2_result, "completion_tokens", 0) or 0) > 0:
+                telemetry_out["completion_tokens"] = int(s2_result.completion_tokens)
+    elif isinstance(s2_result, dict):
+        result.parsed_s2sql = s2_result.get("parsed_s2sql")
+        result.corrected_s2sql = s2_result.get("corrected_s2sql")
+        result.sc_consensus_score = s2_result.get("sc_consensus_score")
+        result.rule_corrections = list(s2_result.get("rule_corrections") or [])
+
+
 async def parse_dsl_with_intent(
     question: str,
     recalled_pools: list[dict[str, Any]] | None = None,
@@ -2543,11 +2820,16 @@ async def parse_dsl_with_intent(
     force_model_version: str | None = None,
     routing_key: str | None = None,
     prompt_mode: str | None = None,
+    engine_mode: str | None = None,
+    sc_votes: int | None = None,
     _rewrite_result: Any = None,
 ) -> ParseDslTurnResult:
-    """多轮语义解析入口：前置上下文改写 + 改写句召回 + 模型路由 + DSL/备选口径。"""
+    """多轮语义解析入口：上下文改写 + 召回 + 路由 + DSL/S2SQL 双引擎策略。"""
     q = (question or "").strip()
     if not q:
+        empty_engine, empty_votes = _resolve_engine_settings(
+            None, engine_mode, sc_votes
+        )
         return ParseDslTurnResult(
             dsl=QueryDSL(
                 status="NEED_CLARIFICATION",
@@ -2562,6 +2844,8 @@ async def parse_dsl_with_intent(
             prompt_mode="FULL",
             prompt_tokens=0,
             completion_tokens=0,
+            engine_mode=empty_engine,
+            sc_votes=empty_votes,
         )
     previous_payload = _normalize_previous_dsl(previous_dsl)
     rewrite_result = _rewrite_result or await rewrite_service.rewrite_question(
@@ -2598,6 +2882,9 @@ async def parse_dsl_with_intent(
     ).strip().upper()
     if effective_mode not in {"FULL", "COMPACT_LORA"}:
         effective_mode = "FULL"
+    effective_engine, effective_votes = _resolve_engine_settings(
+        route, engine_mode, sc_votes
+    )
     telemetry_override: dict[str, Any] = {}
     result = await _parse_dsl_with_intent_core(
         q,
@@ -2612,17 +2899,54 @@ async def parse_dsl_with_intent(
         _telemetry_out=telemetry_override,
         _rewrite_result=rewrite_result,
     )
+    result.engine_mode = effective_engine
+    result.sc_votes = effective_votes
+    if effective_engine == "S2SQL":
+        await _apply_s2sql_strategy(
+            result,
+            q,
+            recalled_pools,
+            few_shots=few_shots,
+            domains=domains,
+            sc_votes=effective_votes,
+            telemetry_out=telemetry_override,
+        )
+    elif effective_votes > 1:
+        await _apply_dsl_consensus(
+            result,
+            q,
+            recalled_pools,
+            domains=domains,
+            few_shots=few_shots,
+            previous_payload=previous_payload,
+            previous_question=previous_question,
+            history_brief=history_brief,
+            grounding=result.value_grounding,
+            route=route,
+            prompt_mode=effective_mode,
+            sc_votes=effective_votes,
+            telemetry_out=telemetry_override,
+        )
     _finalize_turn_result(result, rewritten_q, recalled_pools, previous_payload)
-    prompt_payload = prompt_builder.build_prompt(
-        q,
-        recalled_pools,
-        domains=domains,
-        few_shots=few_shots,
-        previous_dsl=previous_payload,
-        previous_question=previous_question,
-        history_brief=history_brief,
-        prompt_mode=effective_mode,
-    )
+    if effective_engine == "S2SQL" and result.dsl.status == "READY":
+        prompt_payload = s2sql_prompt_builder.build_s2sql_prompt(
+            q,
+            recalled_pools,
+            few_shots=few_shots,
+            value_grounding=result.value_grounding,
+            domains=domains,
+        )
+    else:
+        prompt_payload = prompt_builder.build_prompt(
+            q,
+            recalled_pools,
+            domains=domains,
+            few_shots=few_shots,
+            previous_dsl=previous_payload,
+            previous_question=previous_question,
+            history_brief=history_brief,
+            prompt_mode=effective_mode,
+        )
     result.model_version = str(route.get("route_id") or "base-27b")
     result.adapter_model_name = str(
         route.get("adapter_model_name") or result.model_version
@@ -2633,11 +2957,14 @@ async def parse_dsl_with_intent(
         or prompt_payload.get("estimated_tokens")
         or 0
     )
+    completion_payload_text = (
+        result.corrected_s2sql
+        if effective_engine == "S2SQL" and result.corrected_s2sql
+        else json.dumps(result.dsl.model_dump(mode="json"), ensure_ascii=False)
+    )
     result.completion_tokens = int(
         telemetry_override.get("completion_tokens")
-        or prompt_builder.estimate_tokens(
-            json.dumps(result.dsl.model_dump(mode="json"), ensure_ascii=False)
-        )
+        or prompt_builder.estimate_tokens(completion_payload_text)
     )
     return result
 
@@ -2658,6 +2985,8 @@ async def parse_dsl(
     force_model_version: str | None = None,
     routing_key: str | None = None,
     prompt_mode: str | None = None,
+    engine_mode: str | None = None,
+    sc_votes: int | None = None,
 ) -> QueryDSL:
     """将自然语言问句解析为严格受控的 QueryDSL（兼容旧调用，仅返回 DSL）。
 
@@ -2676,6 +3005,8 @@ async def parse_dsl(
         force_model_version=force_model_version,
         routing_key=routing_key,
         prompt_mode=prompt_mode,
+        engine_mode=engine_mode,
+        sc_votes=sc_votes,
     )
     return result.dsl
 

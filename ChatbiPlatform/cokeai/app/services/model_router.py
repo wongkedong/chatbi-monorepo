@@ -28,6 +28,8 @@ DEFAULT_ROUTES: list[dict[str, Any]] = [
         "is_fallback": True,
         "is_enabled": True,
         "description": "默认兜底基座模型，承接全量流量",
+        "engine_mode": "DSL",
+        "sc_votes": 1,
     },
     {
         "route_id": "lora-finance-v1",
@@ -39,6 +41,8 @@ DEFAULT_ROUTES: list[dict[str, Any]] = [
         "is_fallback": False,
         "is_enabled": True,
         "description": "金融领域微调 Adapter，默认权重 0",
+        "engine_mode": "DSL",
+        "sc_votes": 1,
     },
 ]
 
@@ -97,6 +101,16 @@ def normalize_route(raw: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         weight = 0
     weight = max(0, min(100, weight))
+    engine_mode = str(route.get("engine_mode") or "DSL").strip().upper()
+    if engine_mode == "AUTO":
+        engine_mode = "DSL"
+    if engine_mode not in {"DSL", "S2SQL"}:
+        engine_mode = "DSL"
+    try:
+        sc_votes = int(route.get("sc_votes") or 1)
+    except (TypeError, ValueError):
+        sc_votes = 1
+    sc_votes = max(1, min(9, sc_votes))
     return {
         "route_id": route_id,
         "display_name": str(route.get("display_name") or route_id),
@@ -107,6 +121,8 @@ def normalize_route(raw: dict[str, Any]) -> dict[str, Any]:
         "is_fallback": _as_bool(route.get("is_fallback"), False),
         "is_enabled": _as_bool(route.get("is_enabled"), True),
         "description": str(route.get("description") or ""),
+        "engine_mode": engine_mode,
+        "sc_votes": sc_votes,
     }
 
 
@@ -219,6 +235,8 @@ def select_route(
             "is_fallback": False,
             "is_enabled": True,
             "description": "force_model_version 指定路由",
+            "engine_mode": "DSL",
+            "sc_votes": 1,
         }
 
     matched_domains = _matched_domain_ids(question, domains)

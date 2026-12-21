@@ -18,6 +18,14 @@ class PromptMode(str, Enum):
     COMPACT_LORA = "COMPACT_LORA"
 
 
+class EngineMode(str, Enum):
+    DSL = "DSL"
+    S2SQL = "S2SQL"
+
+
+ALLOWED_ENGINE_MODES = frozenset(item.value for item in EngineMode)
+
+
 class ModelRouteConfig(BaseModel):
     """模型路由策略快照（由 cokecatalog 经 /index/reload 推送，零数据库直连）。"""
 
@@ -32,10 +40,12 @@ class ModelRouteConfig(BaseModel):
     is_fallback: bool = False
     is_enabled: bool = True
     description: str = ""
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
 
 
 class LlmTelemetry(BaseModel):
-    """语义解析模型版本与 Token / 延迟遥测。"""
+    """语义解析模型版本、引擎策略与 Token / 投票遥测。"""
 
     model_version: str = "base-27b"
     adapter_model_name: str = "base-27b"
@@ -43,6 +53,12 @@ class LlmTelemetry(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     llm_latency_ms: int = 0
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
+    rule_corrections: list[str] = Field(default_factory=list)
 
 
 class DslStatus(str, Enum):

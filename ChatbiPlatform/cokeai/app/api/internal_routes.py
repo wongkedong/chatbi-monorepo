@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import get_settings
 from app.observability import observe_llm_call, observe_llm_latency
@@ -74,6 +74,18 @@ class ParseDslRequest(BaseModel):
     history_brief: Any = None
     force_model_version: str | None = None
     routing_key: str | None = None
+    engine_mode: str = "DSL"
+    sc_votes: int = Field(default=1, ge=1, le=9)
+
+    @field_validator("engine_mode")
+    @classmethod
+    def _normalize_engine_mode(cls, value: Any) -> str:
+        mode = str(value or "DSL").strip().upper()
+        if mode == "AUTO":
+            mode = "DSL"
+        if mode not in {"DSL", "S2SQL"}:
+            raise ValueError("engine_mode 仅支持 DSL / S2SQL")
+        return mode
 
 
 class ParseDslResponse(BaseModel):
@@ -95,6 +107,12 @@ class ParseDslResponse(BaseModel):
     value_grounding: dict[str, Any] | None = None
     role_options: list[dict[str, Any]] = Field(default_factory=list)
     entity_value: str | None = None
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
+    rule_corrections: list[str] = Field(default_factory=list)
 
 
 class PromptPreviewRequest(BaseModel):
@@ -370,6 +388,8 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         history_brief=payload.history_brief,
         force_model_version=payload.force_model_version,
         routing_key=payload.routing_key or payload.trace_id,
+        engine_mode=payload.engine_mode,
+        sc_votes=payload.sc_votes,
         _rewrite_result=rewrite_result,
     )
     elapsed = time.perf_counter() - started
@@ -412,6 +432,12 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
             for option in result.role_options
         ],
         entity_value=result.entity_value,
+        engine_mode=result.engine_mode,
+        sc_votes=result.sc_votes,
+        parsed_s2sql=result.parsed_s2sql,
+        corrected_s2sql=result.corrected_s2sql,
+        sc_consensus_score=result.sc_consensus_score,
+        rule_corrections=list(result.rule_corrections),
     )
 
 

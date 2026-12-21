@@ -3,6 +3,7 @@ uvicorn
 pydantic
 httpx
 openai
+sqlglot
 rank-bm25
 jieba
 elasticsearch>=8.14,<9
