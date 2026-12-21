@@ -33,6 +33,7 @@ from app.security.auth import AuthUser, get_current_user, require_roles
 from app.services import (
     annotation_service,
     evaluation_service,
+    memory_feedback_service,
     model_routing_service,
 )
 from app.services.annotation_service import (
@@ -42,6 +43,10 @@ from app.services.annotation_service import (
 from app.services.evaluation_service import (
     EvaluationNotFoundError,
     EvaluationValidationError,
+)
+from app.services.memory_feedback_service import (
+    MemoryNotFoundError,
+    MemoryValidationError,
 )
 from app.services.model_routing_service import (
     ModelRouteNotFoundError,
@@ -62,6 +67,7 @@ def _handle_error(exc: Exception) -> HTTPException:
             AnnotationNotFoundError,
             ModelRouteNotFoundError,
             EvaluationNotFoundError,
+            MemoryNotFoundError,
         ),
     ):
         return HTTPException(status_code=404, detail=str(exc))
@@ -71,6 +77,7 @@ def _handle_error(exc: Exception) -> HTTPException:
             AnnotationValidationError,
             ModelRouteValidationError,
             EvaluationValidationError,
+            MemoryValidationError,
         ),
     ):
         return HTTPException(status_code=400, detail=str(exc))
@@ -310,3 +317,48 @@ def delete_golden_case(case_id: str) -> DeleteResponse:
     except Exception as exc:  # noqa: BLE001
         raise _handle_error(exc) from exc
     return DeleteResponse(success=True, message=f"黄金用例 {case_id} 已删除")
+
+
+# ---------------------------------------------------------------------------
+# Phase 8：脱敏 PENDING 记忆审核收件箱（强制 ADMIN 角色）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/memories")
+def list_memories(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    """查询脱敏候选记忆列表（可按 PENDING / APPROVED / REJECTED 过滤）。"""
+    try:
+        return memory_feedback_service.list_memories(status=status, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
+@router.post("/memories/{memory_id}/approve")
+async def approve_memory(
+    memory_id: str,
+    current_user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """一键转正候选记忆写入 meta_few_shot 并热刷新 cokeai 内存索引。"""
+    try:
+        return await memory_feedback_service.approve_memory(
+            memory_id, reviewer=current_user.user_id
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
+@router.post("/memories/{memory_id}/reject")
+async def reject_memory(
+    memory_id: str,
+    current_user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """拒绝候选记忆（不写入 Few-Shot）。"""
+    try:
+        return await memory_feedback_service.reject_memory(
+            memory_id, reviewer=current_user.user_id
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc

@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -27,8 +28,10 @@ from app.services import (
     diagnosis_service,
     dict_translator,
     masking_service,
+    memory_feedback_service,
     model_routing_service,
     sandbox_client,
+    s2sql_translator,
     session_service,
     snapshot_service,
 )
@@ -66,6 +69,27 @@ class ParseArtifactNotExecutableError(ValueError):
 
 def _duration_ms(start: float) -> int:
     return int((time.perf_counter() - start) * 1000)
+
+
+async def _record_success_memory(
+    question: str,
+    engine_mode: str,
+    dsl_payload: dict[str, Any] | None,
+    corrected_s2sql: str | None,
+    row_count: int,
+) -> None:
+    """成功返回有效结果后异步写入脱敏 PENDING 候选记忆（失败不影响主链路）。"""
+    if int(row_count or 0) <= 0:
+        return
+    try:
+        await memory_feedback_service.record_memory_candidate(
+            question,
+            engine_mode,
+            dsl_payload or {},
+            corrected_s2sql,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("写入脱敏候选记忆失败（不影响问数主链路）", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1535,6 +1559,13 @@ async def ask(
             **s2sql_fields,
                     **_telemetry_audit_kwargs(telemetry),
 )
+        await _record_success_memory(
+            question,
+            engine_mode,
+            dsl_payload,
+            s2sql_fields.get("corrected_s2sql"),
+            len(rows),
+        )
         observe_query("success", _card_dialect(caliber_card), cache_hit)
         return AskResponse(
             trace_id=trace_id,
@@ -1843,6 +1874,28 @@ async def parse_query(
         dsl_payload = dsl.model_dump(mode="json")
         if grounding["ambiguous_filters"]:
             status = "AMBIGUOUS"
+        elif (
+            engine_mode == "S2SQL"
+            and s2sql_fields.get("corrected_s2sql")
+        ):
+            translation = s2sql_translator.translate_s2sql(
+                str(s2sql_fields["corrected_s2sql"]),
+                auth_user,
+                parsed_s2sql=s2sql_fields.get("parsed_s2sql"),
+                question=question,
+                limit=dsl.limit,
+            )
+            compiled = SimpleNamespace(
+                sql=str(translation),
+                datasource_id=translation.datasource_id,
+                caliber_card=dict(translation.caliber_card),
+                masking_specs=list(translation.masking_specs),
+                columns_meta=list(translation.columns_meta),
+            )
+            caliber_card = compiled.caliber_card
+            _apply_grounding_notes(caliber_card, grounding.get("notes") or [])
+            _apply_asset_context(caliber_card, dsl, translation.route_plan)
+            status = str(dsl.status)
         else:
             compile_dsl = dsl
             if dsl.status == "COMPLEX_ANALYSIS":
@@ -2053,6 +2106,13 @@ async def execute_parse_artifact(
             corrected_s2sql=corrected_s2sql,
             sc_consensus_score=sc_consensus_score,
             **_telemetry_audit_kwargs(telemetry),
+        )
+        await _record_success_memory(
+            question,
+            engine_mode,
+            dsl_payload,
+            corrected_s2sql,
+            len(rows),
         )
         _mark_parse_artifact_executed(parse_id)
         observe_query("success", _card_dialect(caliber_card), False)
@@ -2894,6 +2954,13 @@ async def stream_ask_events(
 )
         except Exception:  # noqa: BLE001 - 审计失败不影响已产出结果与 done 事件
             logger.exception("写入流式问数审计日志失败")
+        await _record_success_memory(
+            question,
+            engine_mode,
+            dsl_payload,
+            s2sql_fields.get("corrected_s2sql"),
+            len(rows),
+        )
         observe_query("success", _card_dialect(caliber_card), cache_hit)
         yield "done", {
             "trace_id": trace_id,
@@ -3116,6 +3183,13 @@ async def stream_rerun_events(
             )
         except Exception:  # noqa: BLE001
             logger.exception("写入重查审计日志失败")
+        await _record_success_memory(
+            question,
+            "DSL",
+            dsl_dict,
+            None,
+            row_count,
+        )
         observe_query("success", _card_dialect(caliber_card), cache_hit)
         yield "done", {
             "trace_id": trace_id,

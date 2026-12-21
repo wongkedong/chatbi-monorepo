@@ -36,6 +36,7 @@ from app.services.query_orchestrator import (
     list_users,
     update_feedback,
 )
+from app.services.s2sql_translator import S2SQLTranslationError
 from app.services.sql_compiler import CompileError
 from app.services.sql_router import RoutingError
 
@@ -137,7 +138,7 @@ async def parse_query_two_stage(
             force_engine_mode=payload.force_engine_mode,
             force_sc_votes=payload.force_sc_votes,
         )
-    except (RoutingError, CompileError) as exc:
+    except (RoutingError, CompileError, S2SQLTranslationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ParseResponse(**result)
 
