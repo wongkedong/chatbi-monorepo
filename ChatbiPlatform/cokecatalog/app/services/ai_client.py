@@ -119,6 +119,8 @@ async def parse_dsl(
     history_brief: Any = None,
     force_model_version: str | None = None,
     routing_key: str | None = None,
+    engine_mode: str | None = None,
+    sc_votes: int | None = None,
 ) -> dict[str, Any]:
     """调用 cokeai 执行字段池召回 + 受控 QueryDSL 解析（透传多轮上下文）。"""
     settings = get_settings()
@@ -134,6 +136,10 @@ async def parse_dsl(
         payload["force_model_version"] = force_model_version
     if routing_key is not None:
         payload["routing_key"] = routing_key
+    if engine_mode is not None:
+        payload["engine_mode"] = engine_mode
+    if sc_votes is not None:
+        payload["sc_votes"] = int(sc_votes)
     try:
         async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             response = await client.post(

@@ -17,6 +17,25 @@ class AskRequest(BaseModel):
     session_id: str | None = None
     force_model_version: str | None = None
     routing_key: str | None = None
+    force_engine_mode: str | None = None
+    force_sc_votes: int | None = None
+
+    @model_validator(mode="after")
+    def _normalize_engine_options(self) -> "AskRequest":
+        if self.force_engine_mode is not None:
+            mode = str(self.force_engine_mode).strip().upper()
+            if mode not in {"DSL", "S2SQL", "AUTO"}:
+                raise ValueError("force_engine_mode 仅支持 DSL / S2SQL / AUTO")
+            self.force_engine_mode = mode
+        if self.force_sc_votes is not None:
+            try:
+                votes = int(self.force_sc_votes)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("force_sc_votes 必须为 1~9 的整数") from exc
+            if votes < 1 or votes > 9:
+                raise ValueError("force_sc_votes 必须为 1~9 的整数")
+            self.force_sc_votes = votes
+        return self
 
 
 class AskResponse(BaseModel):
@@ -46,6 +65,11 @@ class AskResponse(BaseModel):
     intent_type: str | None = None
     change_notes: list[str] = Field(default_factory=list)
     cache_hit: bool = False
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
     chart_spec: dict[str, Any] | None = None
     analysis_mode: str = "SQL"
     sandbox_code: str | None = None
@@ -109,6 +133,11 @@ class AuditLogItem(BaseModel):
     intent_type: str | None = None
     datasource_id: str | None = None
     cache_hit: bool = False
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
     model_version: str | None = "base-27b"
     prompt_mode: str | None = "FULL"
     prompt_tokens: int | None = None

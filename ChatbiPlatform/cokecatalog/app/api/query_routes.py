@@ -17,16 +17,27 @@ from app.models.meta import (
     RerunDslRequest,
     UserInfo,
 )
+from app.models.query import (
+    ExecuteRequest,
+    ExecuteResponse,
+    ParseRequest,
+    ParseResponse,
+)
 from app.security.auth import AuthUser, get_current_user, require_admin
 from app.services import meta_service, query_orchestrator
 from app.services.query_orchestrator import (
     FeedbackNotFoundError,
     FeedbackValidationError,
+    ParseArtifactForbiddenError,
+    ParseArtifactNotExecutableError,
+    ParseArtifactNotFoundError,
     ask,
     list_audit_logs,
     list_users,
     update_feedback,
 )
+from app.services.sql_compiler import CompileError
+from app.services.sql_router import RoutingError
 
 router = APIRouter(prefix="/api/v1", tags=["query"])
 
@@ -80,8 +91,8 @@ def _suggest_match_score(pool: dict[str, Any], keyword: str) -> int | None:
     return None
 
 
-def _resolve_question(payload: AskRequest) -> str:
-    question = payload.question.strip()
+def _resolve_question(payload: Any) -> str:
+    question = str(getattr(payload, "question", "") or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="question 不能为空")
     return question
@@ -104,7 +115,52 @@ async def ask_query(
         session_id=payload.session_id,
         force_model_version=payload.force_model_version,
         routing_key=payload.routing_key,
+        force_engine_mode=payload.force_engine_mode,
+        force_sc_votes=payload.force_sc_votes,
     )
+
+
+@router.post("/query/parse", response_model=ParseResponse)
+async def parse_query_two_stage(
+    payload: ParseRequest,
+    current_user: AuthUser = Depends(get_current_user),
+) -> ParseResponse:
+    """两段式第一阶段：只解析并持久化候选 SQL/白盒口径，不执行数仓查询。"""
+    question = _resolve_question(payload)
+    try:
+        result = await query_orchestrator.parse_query(
+            question,
+            current_user,
+            session_id=payload.session_id,
+            force_model_version=payload.force_model_version,
+            routing_key=payload.routing_key,
+            force_engine_mode=payload.force_engine_mode,
+            force_sc_votes=payload.force_sc_votes,
+        )
+    except (RoutingError, CompileError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ParseResponse(**result)
+
+
+@router.post("/query/execute", response_model=ExecuteResponse)
+async def execute_query_two_stage(
+    payload: ExecuteRequest,
+    current_user: AuthUser = Depends(get_current_user),
+) -> ExecuteResponse:
+    """两段式第二阶段：凭 query_id + parse_id 校验归属后执行持久化安全物理 SQL。"""
+    try:
+        result = await query_orchestrator.execute_parse_artifact(
+            payload.query_id,
+            payload.parse_id,
+            current_user,
+        )
+    except ParseArtifactForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ParseArtifactNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ParseArtifactNotExecutableError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ExecuteResponse(**result)
 
 
 @router.get("/query/suggest-terms")
@@ -149,6 +205,8 @@ async def ask_query_stream(
             session_id=payload.session_id,
             force_model_version=payload.force_model_version,
             routing_key=payload.routing_key,
+            force_engine_mode=payload.force_engine_mode,
+            force_sc_votes=payload.force_sc_votes,
         ):
             yield _format_sse(event_name, data)
 

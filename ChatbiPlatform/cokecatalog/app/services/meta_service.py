@@ -3109,6 +3109,8 @@ def get_full_snapshot() -> dict[str, Any]:
             "is_fallback": bool(row.get("is_fallback")),
             "is_enabled": bool(row.get("is_enabled")),
             "description": str(row.get("description") or ""),
+            "engine_mode": str(row.get("engine_mode") or "DSL"),
+            "sc_votes": int(row.get("sc_votes") or 1),
         }
         for row in route_rows
     ]

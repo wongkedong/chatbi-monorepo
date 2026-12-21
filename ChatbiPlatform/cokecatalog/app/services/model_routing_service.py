@@ -49,9 +49,28 @@ def _row_to_route(row: Any) -> dict[str, Any]:
         "is_fallback": bool(row.get("is_fallback")),
         "is_enabled": bool(row.get("is_enabled")),
         "description": str(row.get("description") or ""),
+        "engine_mode": str(row.get("engine_mode") or "DSL").strip().upper() or "DSL",
+        "sc_votes": int(row.get("sc_votes") or 1),
         "created_at": _to_iso(row.get("created_at")),
         "updated_at": _to_iso(row.get("updated_at")),
     }
+
+
+def _validate_engine_mode(value: Any) -> str:
+    mode = str(value or "DSL").strip().upper()
+    if mode not in {"DSL", "S2SQL", "AUTO"}:
+        raise ModelRouteValidationError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+    return mode
+
+
+def _validate_sc_votes(value: Any) -> int:
+    try:
+        votes = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ModelRouteValidationError("sc_votes 必须为 1~9 的整数") from exc
+    if votes < 1 or votes > 9:
+        raise ModelRouteValidationError("sc_votes 必须为 1~9 的整数")
+    return votes
 
 
 def _validate_prompt_mode(value: Any) -> str:
@@ -117,6 +136,8 @@ def create_model_route(payload: Any) -> dict[str, Any]:
         raise ModelRouteValidationError("route_id 仅支持字母、数字、下划线、横线、点与冒号，长度 1~64")
     prompt_mode = _validate_prompt_mode(data.get("prompt_mode"))
     weight = _validate_weight(data.get("traffic_weight", 0))
+    engine_mode = _validate_engine_mode(data.get("engine_mode"))
+    sc_votes = _validate_sc_votes(data.get("sc_votes", 1))
     adapter_model_name = str(data.get("adapter_model_name") or route_id).strip()
     if not adapter_model_name:
         raise ModelRouteValidationError("adapter_model_name 不能为空")
@@ -141,8 +162,8 @@ def create_model_route(payload: Any) -> dict[str, Any]:
         row = conn.execute(
             "INSERT INTO ai_model_route "
             "(route_id, display_name, adapter_model_name, prompt_mode, traffic_weight, "
-            " domain_pinning, is_fallback, is_enabled, description) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            " domain_pinning, is_fallback, is_enabled, description, engine_mode, sc_votes) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
             (
                 route_id,
                 display_name,
@@ -153,6 +174,8 @@ def create_model_route(payload: Any) -> dict[str, Any]:
                 is_fallback,
                 is_enabled,
                 description,
+                engine_mode,
+                sc_votes,
             ),
         ).fetchone()
         _assert_has_enabled_fallback(conn)
@@ -215,6 +238,10 @@ def update_model_route(route_id: str, payload: Any) -> dict[str, Any]:
             updates["is_enabled"] = bool(data["is_enabled"])
         if "description" in data and data["description"] is not None:
             updates["description"] = str(data["description"])
+        if "engine_mode" in data and data["engine_mode"] is not None:
+            updates["engine_mode"] = _validate_engine_mode(data["engine_mode"])
+        if "sc_votes" in data and data["sc_votes"] is not None:
+            updates["sc_votes"] = _validate_sc_votes(data["sc_votes"])
 
         if updates:
             set_clause = ", ".join(f"{column} = %s" for column in updates)
@@ -273,6 +300,48 @@ def delete_model_route(route_id: str) -> None:
 async def notify_model_routes_changed() -> bool:
     """路由变更后热同步 cokeai 全量快照（失败不阻断 CRUD）。"""
     return await meta_service.notify_ai_index_changed()
+
+
+def resolve_engine_config(
+    *,
+    force_engine_mode: str | None = None,
+    force_sc_votes: int | None = None,
+) -> tuple[str, int]:
+    """解析本次请求生效的 engine_mode 与 sc_votes（显式强制优先，否则取当前兜底路由）。"""
+    engine_mode = "DSL"
+    sc_votes = 1
+    conn = get_meta_conn()
+    try:
+        row = conn.execute(
+            "SELECT engine_mode, sc_votes FROM ai_model_route "
+            "WHERE is_enabled = TRUE "
+            "ORDER BY is_fallback DESC, traffic_weight DESC, route_id ASC LIMIT 1"
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - 未执行 phase8 迁移时安全回退默认 DSL/1
+        row = None
+    finally:
+        conn.close()
+    if row is not None:
+        try:
+            candidate_mode = str(row.get("engine_mode") or "DSL").strip().upper()
+            if candidate_mode in {"DSL", "S2SQL", "AUTO"}:
+                engine_mode = candidate_mode
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            candidate_votes = int(row.get("sc_votes") or 1)
+            if 1 <= candidate_votes <= 9:
+                sc_votes = candidate_votes
+        except (TypeError, ValueError):
+            pass
+    if force_engine_mode is not None and str(force_engine_mode).strip():
+        text = str(force_engine_mode).strip().upper()
+        if text not in {"DSL", "S2SQL", "AUTO"}:
+            raise ModelRouteValidationError("force_engine_mode 仅支持 DSL / S2SQL / AUTO")
+        engine_mode = text
+    if force_sc_votes is not None:
+        sc_votes = _validate_sc_votes(force_sc_votes)
+    return engine_mode, sc_votes
 
 
 # ---------------------------------------------------------------------------

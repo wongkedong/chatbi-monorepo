@@ -263,6 +263,16 @@ class ModelRouteBase(BaseModel):
     is_fallback: bool = False
     is_enabled: bool = True
     description: str = ""
+    engine_mode: str = "DSL"
+    sc_votes: int = Field(default=1, ge=1, le=9)
+
+    @field_validator("engine_mode")
+    @classmethod
+    def _check_engine_mode(cls, value: str) -> str:
+        text = str(value or "DSL").strip().upper()
+        if text not in {"DSL", "S2SQL", "AUTO"}:
+            raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+        return text
 
 
 class ModelRouteCreate(ModelRouteBase):
@@ -280,6 +290,18 @@ class ModelRouteUpdate(BaseModel):
     is_fallback: bool | None = None
     is_enabled: bool | None = None
     description: str | None = None
+    engine_mode: str | None = None
+    sc_votes: int | None = Field(default=None, ge=1, le=9)
+
+    @field_validator("engine_mode")
+    @classmethod
+    def _check_engine_mode(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().upper()
+        if text not in {"DSL", "S2SQL", "AUTO"}:
+            raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+        return text
 
 
 class ModelRouteOut(BaseModel):
@@ -292,6 +314,8 @@ class ModelRouteOut(BaseModel):
     is_fallback: bool = False
     is_enabled: bool = True
     description: str = ""
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
     created_at: str | None = None
     updated_at: str | None = None
 

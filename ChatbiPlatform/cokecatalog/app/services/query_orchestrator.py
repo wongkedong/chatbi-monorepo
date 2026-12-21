@@ -27,6 +27,7 @@ from app.services import (
     diagnosis_service,
     dict_translator,
     masking_service,
+    model_routing_service,
     sandbox_client,
     session_service,
     snapshot_service,
@@ -49,6 +50,18 @@ class FeedbackNotFoundError(LookupError):
 
 class FeedbackValidationError(ValueError):
     """反馈值非法。"""
+
+
+class ParseArtifactNotFoundError(LookupError):
+    """两段式解析产物不存在（query_id + parse_id 未命中）。"""
+
+
+class ParseArtifactForbiddenError(PermissionError):
+    """当前登录用户与解析产物归属用户不一致。"""
+
+
+class ParseArtifactNotExecutableError(ValueError):
+    """解析产物当前状态/内容不可执行（如澄清态或缺少物理 SQL）。"""
 
 
 def _duration_ms(start: float) -> int:
@@ -304,6 +317,11 @@ def _write_audit_log(
     prompt_mode: str = "FULL",
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
+    engine_mode: str = "DSL",
+    sc_votes: int = 1,
+    parsed_s2sql: str | None = None,
+    corrected_s2sql: str | None = None,
+    sc_consensus_score: float | None = None,
 ) -> None:
     conn = get_meta_conn()
     try:
@@ -312,8 +330,9 @@ def _write_audit_log(
             "(trace_id, user_id, question, recalled_pools, dsl, compiled_sql, "
             " caliber_card, row_count, duration_ms, status, answer_summary, error_message, "
             " session_id, turn_index, intent_type, datasource_id, cache_hit, "
-            " model_version, prompt_mode, prompt_tokens, completion_tokens) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " model_version, prompt_mode, prompt_tokens, completion_tokens, "
+            " engine_mode, sc_votes, parsed_s2sql, corrected_s2sql, sc_consensus_score) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 trace_id,
                 user_id,
@@ -336,6 +355,11 @@ def _write_audit_log(
                 str(prompt_mode or "FULL").upper(),
                 prompt_tokens,
                 completion_tokens,
+                str(engine_mode or "DSL").strip().upper() or "DSL",
+                max(1, int(sc_votes or 1)),
+                parsed_s2sql,
+                corrected_s2sql,
+                sc_consensus_score,
             ),
         )
         conn.commit()
@@ -427,6 +451,41 @@ def _normalize_alternative_interpretations(
     return normalized
 
 
+class ParseResultTuple(tuple):
+    """兼容旧 8 元组解包的解析结果，附带 Phase 8 S2SQL 演化元信息。"""
+
+    extras: dict[str, Any]
+
+    def __new__(cls, items: Any, extras: dict[str, Any] | None = None) -> "ParseResultTuple":
+        obj = super().__new__(cls, items)
+        obj.extras = dict(extras or {})
+        return obj
+
+
+async def _call_parse_with_ai(*args: Any, **kwargs: Any) -> Any:
+    """兼容测试夹具替换 _parse_with_ai 时未声明新增可选参数的签名。"""
+    try:
+        parameters = inspect.signature(_parse_with_ai).parameters
+        accepts_var_kw = any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        )
+        if not accepts_var_kw:
+            kwargs = {
+                key: value
+                for key, value in kwargs.items()
+                if key in parameters
+            }
+    except (TypeError, ValueError):
+        pass
+    return await _parse_with_ai(*args, **kwargs)
+
+
+def _parse_extras(parsed: Any) -> dict[str, Any]:
+    extras = getattr(parsed, "extras", None)
+    return dict(extras) if isinstance(extras, dict) else {}
+
+
 async def _parse_with_ai(
     trace_id: str,
     question: str,
@@ -435,6 +494,8 @@ async def _parse_with_ai(
     history_brief: Any = None,
     force_model_version: str | None = None,
     routing_key: str | None = None,
+    engine_mode: str | None = None,
+    sc_votes: int | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     dict[str, Any],
@@ -460,6 +521,10 @@ async def _parse_with_ai(
         optional_kwargs["force_model_version"] = force_model_version
     if routing_key is not None:
         optional_kwargs["routing_key"] = routing_key
+    if engine_mode is not None:
+        optional_kwargs["engine_mode"] = engine_mode
+    if sc_votes is not None:
+        optional_kwargs["sc_votes"] = int(sc_votes)
     try:
         parameters = inspect.signature(ai_client.parse_dsl).parameters
         accepts_var_kw = any(
@@ -503,16 +568,56 @@ async def _parse_with_ai(
         ai_response.get("alternative_interpretations"),
         dsl,
     )
-    return (
-        recalled_pools,
-        dsl.model_dump(mode="json"),
-        dsl,
-        intent_type,
-        change_notes,
-        telemetry,
-        rewritten_question or None,
-        alternative_interpretations,
+    extras = {
+        "parsed_s2sql": ai_response.get("parsed_s2sql"),
+        "corrected_s2sql": ai_response.get("corrected_s2sql"),
+        "sc_consensus_score": ai_response.get("sc_consensus_score"),
+        "rule_corrections": list(ai_response.get("rule_corrections") or []),
+    }
+    return ParseResultTuple(
+        (
+            recalled_pools,
+            dsl.model_dump(mode="json"),
+            dsl,
+            intent_type,
+            change_notes,
+            telemetry,
+            rewritten_question or None,
+            alternative_interpretations,
+        ),
+        extras,
     )
+
+
+def _resolve_engine_settings(
+    force_engine_mode: str | None = None,
+    force_sc_votes: int | None = None,
+) -> tuple[str, int]:
+    """解析本次请求的 engine_mode 与 sc_votes（强制优先，默认路由配置/DSL+1）。"""
+    return model_routing_service.resolve_engine_config(
+        force_engine_mode=force_engine_mode,
+        force_sc_votes=force_sc_votes,
+    )
+
+
+def _ai_engine_mode(engine_mode: str) -> str:
+    """cokeai 解析入参暂仅接受 DSL / S2SQL；AUTO 在第一阶段按 DSL 兼容透传。"""
+    mode = str(engine_mode or "DSL").strip().upper()
+    return mode if mode in {"DSL", "S2SQL"} else "DSL"
+
+
+def _extract_s2sql_fields(extras: dict[str, Any] | None) -> dict[str, Any]:
+    payload = extras or {}
+    score = payload.get("sc_consensus_score")
+    try:
+        score_value = float(score) if score is not None else None
+    except (TypeError, ValueError):
+        score_value = None
+    return {
+        "parsed_s2sql": payload.get("parsed_s2sql"),
+        "corrected_s2sql": payload.get("corrected_s2sql"),
+        "sc_consensus_score": score_value,
+    }
 
 
 def _normalize_telemetry(raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -1137,10 +1242,16 @@ async def ask(
     session_id: str | None = None,
     force_model_version: str | None = None,
     routing_key: str | None = None,
+    force_engine_mode: str | None = None,
+    force_sc_votes: int | None = None,
 ) -> AskResponse:
     """端到端处理一次自然语言问数请求（同步 JSON），并写入审计日志。"""
     auth_user = resolve_auth_user(user_id)
     user_id = auth_user.user_id
+    engine_mode, sc_votes = _resolve_engine_settings(
+        force_engine_mode=force_engine_mode,
+        force_sc_votes=force_sc_votes,
+    )
     trace_id = str(uuid.uuid4())
     start = time.perf_counter()
     recalled_pools: list[dict[str, Any]] = []
@@ -1157,7 +1268,7 @@ async def ask(
 
     try:
         resolved_session_id, context = _resolve_turn_session(auth_user, session_id)
-        _parsed = await _parse_with_ai(
+        _parsed = await _call_parse_with_ai(
             trace_id,
             question,
             previous_dsl=context.get("active_dsl"),
@@ -1165,6 +1276,8 @@ async def ask(
             history_brief=context.get("history_brief"),
             force_model_version=force_model_version,
             routing_key=routing_key or session_id or resolved_session_id or trace_id,
+            engine_mode=_ai_engine_mode(engine_mode),
+            sc_votes=sc_votes,
         )
         (
             recalled_pools,
@@ -1176,6 +1289,7 @@ async def ask(
             _rewritten_question,
             _alternative_interpretations,
         ) = _unpack_parse_result(_parsed)
+        s2sql_fields = _extract_s2sql_fields(_parse_extras(_parsed))
         recalled_ids = _recalled_ids(recalled_pools)
 
         # 反问澄清 / 超范围 / 指标维护降级：不执行 SQL，直接落审计日志（COMPLEX_ANALYSIS 走沙箱分支）
@@ -1228,6 +1342,9 @@ async def ask(
                 intent_type=intent_type,
                 datasource_id=None,
                 cache_hit=False,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("degraded" if is_degraded_dsl else status, None, False)
@@ -1255,6 +1372,9 @@ async def ask(
                 change_notes=change_notes,
                 cache_hit=False,
                 degraded_pools=degraded_pools,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_response_kwargs(telemetry),
 )
 
@@ -1298,6 +1418,9 @@ async def ask(
                 intent_type=intent_type,
                 datasource_id=None,
                 cache_hit=False,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("ambiguous", None, False)
@@ -1322,6 +1445,9 @@ async def ask(
                 intent_type=intent_type,
                 change_notes=change_notes,
                 cache_hit=False,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_response_kwargs(telemetry),
 )
 
@@ -1404,6 +1530,9 @@ async def ask(
             intent_type=intent_type,
             datasource_id=datasource_id,
             cache_hit=cache_hit,
+            engine_mode=engine_mode,
+            sc_votes=sc_votes,
+            **s2sql_fields,
                     **_telemetry_audit_kwargs(telemetry),
 )
         observe_query("success", _card_dialect(caliber_card), cache_hit)
@@ -1429,6 +1558,9 @@ async def ask(
             intent_type=intent_type,
             change_notes=change_notes,
             cache_hit=cache_hit,
+            engine_mode=engine_mode,
+            sc_votes=sc_votes,
+            **s2sql_fields,
             chart_spec=chart_spec,
             analysis_mode=analysis_mode,
             sandbox_code=sandbox_code,
@@ -1461,6 +1593,8 @@ async def ask(
                 intent_type=intent_type,
                 datasource_id=datasource_id,
                 cache_hit=cache_hit,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -1487,6 +1621,8 @@ async def ask(
             change_notes=change_notes,
             cache_hit=cache_hit,
             degraded_pools=degraded_pools,
+            engine_mode=engine_mode,
+            sc_votes=sc_votes,
                     **_telemetry_response_kwargs(telemetry),
 )
     except Exception as exc:  # noqa: BLE001 - 统一转为结构化错误并记录审计日志
@@ -1513,6 +1649,8 @@ async def ask(
                 intent_type=intent_type,
                 datasource_id=datasource_id,
                 cache_hit=cache_hit,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001 - 审计写入失败不覆盖原始错误响应
@@ -1539,8 +1677,487 @@ async def ask(
             intent_type=intent_type,
             change_notes=change_notes,
             cache_hit=cache_hit,
+            engine_mode=engine_mode,
+            sc_votes=sc_votes,
                     **_telemetry_response_kwargs(telemetry),
 )
+
+
+# ---------------------------------------------------------------------------
+# Phase 8 两段式 parse / execute（解析持久化与凭据安全执行）
+# ---------------------------------------------------------------------------
+
+
+def _json_or_default(value: Any, default: Any) -> Any:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return default
+    return value
+
+
+def _insert_parse_artifact(record: dict[str, Any]) -> None:
+    conn = get_meta_conn()
+    try:
+        conn.execute(
+            "INSERT INTO query_parse_artifact "
+            "(parse_id, query_id, user_id, session_id, engine_mode, question, "
+            " dsl_json, parsed_s2sql, corrected_s2sql, physical_sql, "
+            " caliber_card_json, status, sc_votes, sc_consensus_score, "
+            " datasource_id, recalled_pools, masking_specs, columns_meta, "
+            " telemetry, intent_type, change_notes, alternative_interpretations, "
+            " rewritten_question) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            " %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                record["parse_id"],
+                record["query_id"],
+                record.get("user_id"),
+                record.get("session_id"),
+                record.get("engine_mode") or "DSL",
+                record.get("question") or "",
+                Jsonb(record["dsl"]) if record.get("dsl") is not None else None,
+                record.get("parsed_s2sql"),
+                record.get("corrected_s2sql"),
+                record.get("physical_sql"),
+                Jsonb(record["caliber_card"])
+                if record.get("caliber_card") is not None
+                else None,
+                record.get("status") or "READY",
+                int(record.get("sc_votes") or 1),
+                record.get("sc_consensus_score"),
+                record.get("datasource_id") or "ds_default_pg",
+                Jsonb(record.get("recalled_pools") or []),
+                Jsonb(record.get("masking_specs") or []),
+                Jsonb(record.get("columns_meta") or []),
+                Jsonb(record.get("telemetry") or {}),
+                record.get("intent_type") or "NEW_QUERY",
+                Jsonb(record.get("change_notes") or []),
+                Jsonb(record.get("alternative_interpretations") or []),
+                record.get("rewritten_question"),
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _load_parse_artifact(query_id: str, parse_id: str) -> dict[str, Any] | None:
+    conn = get_meta_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM query_parse_artifact "
+            "WHERE parse_id::text = %s AND query_id::text = %s LIMIT 1",
+            (str(parse_id), str(query_id)),
+        ).fetchone()
+    finally:
+        conn.close()
+    return dict(row) if row is not None else None
+
+
+def _mark_parse_artifact_executed(parse_id: str) -> None:
+    conn = get_meta_conn()
+    try:
+        conn.execute(
+            "UPDATE query_parse_artifact SET status = 'EXECUTED', executed_at = now() "
+            "WHERE parse_id::text = %s",
+            (str(parse_id),),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.exception("更新解析产物执行状态失败")
+    finally:
+        conn.close()
+
+
+async def parse_query(
+    question: str,
+    user_id: str | AuthUser = "admin",
+    session_id: str | None = None,
+    force_model_version: str | None = None,
+    routing_key: str | None = None,
+    force_engine_mode: str | None = None,
+    force_sc_votes: int | None = None,
+) -> dict[str, Any]:
+    """两段式第一阶段：解析 + 路由/翻译候选物理 SQL 并持久化，绝不执行数仓查询。"""
+    auth_user = resolve_auth_user(user_id)
+    uid = auth_user.user_id
+    engine_mode, sc_votes = _resolve_engine_settings(
+        force_engine_mode=force_engine_mode,
+        force_sc_votes=force_sc_votes,
+    )
+    trace_id = str(uuid.uuid4())
+    query_id = str(uuid.uuid4())
+    parse_id = str(uuid.uuid4())
+    resolved_session_id: str | None = None
+    intent_type = "NEW_QUERY"
+    change_notes: list[str] = []
+    alternatives: list[dict[str, Any]] = []
+    rewritten_question: str | None = None
+
+    resolved_session_id, context = _resolve_turn_session(auth_user, session_id)
+    parsed = await _call_parse_with_ai(
+        trace_id,
+        question,
+        previous_dsl=context.get("active_dsl"),
+        previous_question=context.get("active_question"),
+        history_brief=context.get("history_brief"),
+        force_model_version=force_model_version,
+        routing_key=routing_key or session_id or resolved_session_id or trace_id,
+        engine_mode=_ai_engine_mode(engine_mode),
+        sc_votes=sc_votes,
+    )
+    (
+        recalled_pools,
+        dsl_payload,
+        dsl,
+        intent_type,
+        change_notes,
+        telemetry,
+        rewritten_question,
+        alternatives,
+    ) = _unpack_parse_result(parsed)
+    s2sql_fields = _extract_s2sql_fields(_parse_extras(parsed))
+    status = str(dsl.status)
+
+    compiled: Any = None
+    caliber_card: dict[str, Any] | None = None
+    if dsl.status in {"READY", "COMPLEX_ANALYSIS"}:
+        if dsl.status == "COMPLEX_ANALYSIS":
+            grounding = {
+                "dsl": dsl,
+                "ambiguous_filters": [],
+                "notes": [],
+                "grounding_misses": [],
+            }
+        else:
+            grounding = await _ground_dsl_entities(dsl)
+            dsl = grounding["dsl"]
+        dsl_payload = dsl.model_dump(mode="json")
+        if grounding["ambiguous_filters"]:
+            status = "AMBIGUOUS"
+        else:
+            compile_dsl = dsl
+            if dsl.status == "COMPLEX_ANALYSIS":
+                compile_dsl = (
+                    dsl.analysis_plan.base_fetch_dsl
+                    if dsl.analysis_plan is not None
+                    else dsl
+                )
+            plan = route_query(compile_dsl)
+            compiled = compile_sql(compile_dsl, plan, auth_user)
+            caliber_card = dict(compiled.caliber_card)
+            _apply_grounding_notes(caliber_card, grounding.get("notes") or [])
+            _apply_asset_context(caliber_card, compile_dsl, plan)
+            status = str(dsl.status)
+
+    physical_sql = str(compiled.sql) if compiled is not None else None
+    datasource_id = (
+        str(compiled.datasource_id) if compiled is not None else "ds_default_pg"
+    )
+    _insert_parse_artifact(
+        {
+            "parse_id": parse_id,
+            "query_id": query_id,
+            "user_id": uid,
+            "session_id": resolved_session_id,
+            "engine_mode": engine_mode,
+            "question": question,
+            "dsl": dsl_payload,
+            "parsed_s2sql": s2sql_fields.get("parsed_s2sql"),
+            "corrected_s2sql": s2sql_fields.get("corrected_s2sql"),
+            "physical_sql": physical_sql,
+            "caliber_card": caliber_card,
+            "status": status,
+            "sc_votes": sc_votes,
+            "sc_consensus_score": s2sql_fields.get("sc_consensus_score"),
+            "datasource_id": datasource_id,
+            "recalled_pools": recalled_pools,
+            "masking_specs": list(getattr(compiled, "masking_specs", None) or [])
+            if compiled is not None
+            else [],
+            "columns_meta": list(getattr(compiled, "columns_meta", None) or [])
+            if compiled is not None
+            else [],
+            "telemetry": telemetry,
+            "intent_type": intent_type,
+            "change_notes": change_notes,
+            "alternative_interpretations": alternatives,
+            "rewritten_question": rewritten_question,
+        }
+    )
+    return {
+        "query_id": query_id,
+        "parse_id": parse_id,
+        "engine_mode": engine_mode,
+        "status": status,
+        "dsl": dsl_payload,
+        "parsed_s2sql": s2sql_fields.get("parsed_s2sql"),
+        "corrected_s2sql": s2sql_fields.get("corrected_s2sql"),
+        "physical_sql": physical_sql,
+        "sc_consensus_score": s2sql_fields.get("sc_consensus_score"),
+        "caliber_card": caliber_card,
+        "sc_votes": sc_votes,
+        "session_id": resolved_session_id,
+        "question": question,
+        "intent_type": intent_type,
+        "change_notes": change_notes,
+    }
+
+
+async def execute_parse_artifact(
+    query_id: str,
+    parse_id: str,
+    user_id: str | AuthUser = "admin",
+) -> dict[str, Any]:
+    """两段式第二阶段：校验归属后直接执行持久化物理 SQL，脱敏前置 -> 回译 -> 总结。"""
+    auth_user = resolve_auth_user(user_id)
+    uid = auth_user.user_id
+    record = _load_parse_artifact(query_id, parse_id)
+    if record is None:
+        raise ParseArtifactNotFoundError(
+            f"未找到对应的解析产物（query_id={query_id}, parse_id={parse_id}）"
+        )
+    if str(record.get("user_id") or "") != uid:
+        raise ParseArtifactForbiddenError("无权执行其他用户的解析产物")
+    artifact_status = str(record.get("status") or "")
+    physical_sql = str(record.get("physical_sql") or "").strip()
+    if artifact_status not in {"READY", "COMPLEX_ANALYSIS", "EXECUTED"} or not physical_sql:
+        raise ParseArtifactNotExecutableError(
+            f"解析产物当前状态（{artifact_status}）不可执行或缺少物理 SQL"
+        )
+
+    trace_id = str(uuid.uuid4())
+    start = time.perf_counter()
+    question = str(record.get("question") or "")
+    engine_mode = str(record.get("engine_mode") or "DSL")
+    sc_votes = max(1, int(record.get("sc_votes") or 1))
+    parsed_s2sql = record.get("parsed_s2sql")
+    corrected_s2sql = record.get("corrected_s2sql")
+    raw_score = record.get("sc_consensus_score")
+    try:
+        sc_consensus_score = float(raw_score) if raw_score is not None else None
+    except (TypeError, ValueError):
+        sc_consensus_score = None
+    dsl_payload = _json_or_default(record.get("dsl_json"), {})
+    if not isinstance(dsl_payload, dict):
+        dsl_payload = {}
+    caliber_card = _json_or_default(record.get("caliber_card_json"), {})
+    if not isinstance(caliber_card, dict):
+        caliber_card = {}
+    datasource_id = str(record.get("datasource_id") or "ds_default_pg")
+    masking_specs = _json_or_default(record.get("masking_specs"), [])
+    if not isinstance(masking_specs, list):
+        masking_specs = []
+    columns_meta = _json_or_default(record.get("columns_meta"), [])
+    if not isinstance(columns_meta, list):
+        columns_meta = []
+    recalled_pools = _json_or_default(record.get("recalled_pools"), [])
+    if not isinstance(recalled_pools, list):
+        recalled_pools = []
+    telemetry = _normalize_telemetry(_json_or_default(record.get("telemetry"), {}))
+    change_notes = _json_or_default(record.get("change_notes"), [])
+    if not isinstance(change_notes, list):
+        change_notes = []
+    intent_type = str(record.get("intent_type") or "NEW_QUERY")
+
+    resolved_session_id: str | None = None
+    turn_index: int | None = None
+    try:
+        columns, rows = execute_compiled_sql(physical_sql, datasource_id)
+        rows = _drop_empty_aggregate_rows(rows)
+        # 严格顺序：脱敏前置 -> 枚举物理码反向中文回译
+        rows, masked_columns = masking_service.mask_rows(
+            rows, masking_specs, auth_user
+        )
+        rows = dict_translator.translate_result_rows(
+            rows, columns_meta, datasource_id
+        )
+        chart_spec = await _recommend_chart_spec(question, columns, rows, caliber_card)
+        zero_diagnosis: dict[str, Any] | None = None
+        if not rows and dsl_payload:
+            try:
+                dsl_obj = QueryDSL.model_validate(dsl_payload)
+                zero_diagnosis = _zero_result_diagnosis(dsl_obj, uid, [])
+            except Exception:  # noqa: BLE001 - 诊断失败不阻断已产出结果
+                zero_diagnosis = None
+        nlg_started = time.perf_counter()
+        try:
+            summary = await ai_client.generate_nlg_summary(
+                trace_id=trace_id,
+                question=question,
+                caliber_card=caliber_card,
+                columns=columns,
+                rows=rows,
+            )
+        finally:
+            observe_llm_latency(time.perf_counter() - nlg_started)
+        snapshot = snapshot_service.create_snapshot(
+            uid,
+            question,
+            dsl_payload,
+            caliber_card,
+            columns,
+            rows,
+            chart_spec,
+            summary,
+            "SQL",
+            None,
+        )
+        snapshot_id = snapshot["snapshot_id"]
+        resolved_session_id, _ = _resolve_turn_session(
+            auth_user, record.get("session_id")
+        )
+        turn = _append_session_turn(
+            resolved_session_id,
+            auth_user,
+            question=question,
+            dsl_payload=dsl_payload,
+            intent_type=intent_type,
+            change_notes=change_notes,
+            summary=summary,
+            trace_id=trace_id,
+            cache_hit=False,
+            update_active=True,
+        )
+        turn_index = int(turn["turn_index"])
+        duration = _duration_ms(start)
+        _write_audit_log(
+            trace_id=trace_id,
+            user_id=uid,
+            question=question,
+            recalled_pools=recalled_pools,
+            dsl=dsl_payload,
+            compiled_sql=physical_sql,
+            caliber_card=caliber_card,
+            row_count=len(rows),
+            duration_ms=duration,
+            status="SUCCESS",
+            answer_summary=summary,
+            error_message=None,
+            session_id=resolved_session_id,
+            turn_index=turn_index,
+            intent_type=intent_type,
+            datasource_id=datasource_id,
+            cache_hit=False,
+            engine_mode=engine_mode,
+            sc_votes=sc_votes,
+            parsed_s2sql=parsed_s2sql,
+            corrected_s2sql=corrected_s2sql,
+            sc_consensus_score=sc_consensus_score,
+            **_telemetry_audit_kwargs(telemetry),
+        )
+        _mark_parse_artifact_executed(parse_id)
+        observe_query("success", _card_dialect(caliber_card), False)
+        return {
+            "trace_id": trace_id,
+            "query_id": query_id,
+            "parse_id": parse_id,
+            "status": "SUCCESS",
+            "question": question,
+            "user_id": uid,
+            "engine_mode": engine_mode,
+            "sc_votes": sc_votes,
+            "dsl": dsl_payload,
+            "parsed_s2sql": parsed_s2sql,
+            "corrected_s2sql": corrected_s2sql,
+            "sc_consensus_score": sc_consensus_score,
+            "physical_sql": physical_sql,
+            "compiled_sql": physical_sql,
+            "caliber_card": caliber_card,
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "summary": summary,
+            "clarification_msg": None,
+            "masked_columns": masked_columns,
+            "chart_spec": chart_spec,
+            "snapshot_id": snapshot_id,
+            "session_id": resolved_session_id,
+            "turn_index": turn_index,
+            "intent_type": intent_type,
+            "change_notes": change_notes,
+            "cache_hit": False,
+            "analysis_mode": "SQL",
+            "duration_ms": duration,
+            "error": None,
+            "zero_result_diagnosis": zero_diagnosis,
+            **_telemetry_response_kwargs(telemetry),
+        }
+    except Exception as exc:  # noqa: BLE001 - 统一结构化错误并记录审计
+        error_message = str(exc)
+        duration = _duration_ms(start)
+        try:
+            _write_audit_log(
+                trace_id=trace_id,
+                user_id=uid,
+                question=question,
+                recalled_pools=recalled_pools,
+                dsl=dsl_payload,
+                compiled_sql=physical_sql,
+                caliber_card=caliber_card,
+                row_count=0,
+                duration_ms=duration,
+                status="ERROR",
+                answer_summary=f"查询处理失败：{error_message}",
+                error_message=error_message,
+                session_id=resolved_session_id or record.get("session_id"),
+                turn_index=turn_index,
+                intent_type=intent_type,
+                datasource_id=datasource_id,
+                cache_hit=False,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                parsed_s2sql=parsed_s2sql,
+                corrected_s2sql=corrected_s2sql,
+                sc_consensus_score=sc_consensus_score,
+                **_telemetry_audit_kwargs(telemetry),
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("写入两段式执行错误审计日志失败")
+        observe_query("error", _card_dialect(caliber_card), False)
+        return {
+            "trace_id": trace_id,
+            "query_id": query_id,
+            "parse_id": parse_id,
+            "status": "ERROR",
+            "question": question,
+            "user_id": uid,
+            "engine_mode": engine_mode,
+            "sc_votes": sc_votes,
+            "dsl": dsl_payload,
+            "parsed_s2sql": parsed_s2sql,
+            "corrected_s2sql": corrected_s2sql,
+            "sc_consensus_score": sc_consensus_score,
+            "physical_sql": physical_sql,
+            "compiled_sql": physical_sql,
+            "caliber_card": caliber_card,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "summary": f"查询处理失败：{error_message}",
+            "clarification_msg": None,
+            "masked_columns": [],
+            "chart_spec": None,
+            "snapshot_id": None,
+            "session_id": resolved_session_id or record.get("session_id"),
+            "turn_index": turn_index,
+            "intent_type": intent_type,
+            "change_notes": change_notes,
+            "cache_hit": False,
+            "analysis_mode": "SQL",
+            "duration_ms": duration,
+            "error": error_message,
+            "zero_result_diagnosis": None,
+            **_telemetry_response_kwargs(telemetry),
+        }
 
 
 def _stream_error_code(exc: Exception) -> str:
@@ -1563,10 +2180,16 @@ async def stream_ask_events(
     session_id: str | None = None,
     force_model_version: str | None = None,
     routing_key: str | None = None,
+    force_engine_mode: str | None = None,
+    force_sc_votes: int | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """SSE 流式问数编排，产出 (event_name, payload) 事件序列。"""
     auth_user = resolve_auth_user(user_id)
     user_id = auth_user.user_id
+    engine_mode, sc_votes = _resolve_engine_settings(
+        force_engine_mode=force_engine_mode,
+        force_sc_votes=force_sc_votes,
+    )
     trace_id = str(uuid.uuid4())
     start = time.perf_counter()
     recalled_pools: list[dict[str, Any]] = []
@@ -1595,7 +2218,7 @@ async def stream_ask_events(
             ["cokeai 语义解析"],
             rewritten_question=question,
         )
-        _parsed = await _parse_with_ai(
+        _parsed = await _call_parse_with_ai(
             trace_id,
             question,
             previous_dsl=context.get("active_dsl"),
@@ -1603,6 +2226,8 @@ async def stream_ask_events(
             history_brief=context.get("history_brief"),
             force_model_version=force_model_version,
             routing_key=routing_key or session_id or resolved_session_id or trace_id,
+            engine_mode=_ai_engine_mode(engine_mode),
+            sc_votes=sc_votes,
         )
         (
             recalled_pools,
@@ -1614,6 +2239,7 @@ async def stream_ask_events(
             rewritten_question,
             alternative_interpretations,
         ) = _unpack_parse_result(_parsed)
+        s2sql_fields = _extract_s2sql_fields(_parse_extras(_parsed))
         effective_rewritten_question = (
             str(rewritten_question or "").strip() or question
         )
@@ -1694,6 +2320,9 @@ async def stream_ask_events(
                 intent_type=intent_type,
                 datasource_id=None,
                 cache_hit=False,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("degraded" if is_degraded_dsl else status, None, False)
@@ -1739,6 +2368,8 @@ async def stream_ask_events(
                 "exec_status": "DEGRADED" if is_degraded_dsl else "SUCCESS",
                 "session_id": resolved_session_id,
                 "turn_index": turn_index,
+                "engine_mode": engine_mode,
+                "sc_votes": sc_votes,
                             **_telemetry_done_kwargs(telemetry),
 }
             return
@@ -1821,6 +2452,9 @@ async def stream_ask_events(
                     intent_type=intent_type,
                     datasource_id=None,
                     cache_hit=False,
+                    engine_mode=engine_mode,
+                    sc_votes=sc_votes,
+                    **s2sql_fields,
                                     **_telemetry_audit_kwargs(telemetry),
 )
             except Exception:  # noqa: BLE001
@@ -1843,6 +2477,8 @@ async def stream_ask_events(
                 "exec_status": "SUCCESS",
                 "session_id": resolved_session_id,
                 "turn_index": turn_index,
+                "engine_mode": engine_mode,
+                "sc_votes": sc_votes,
                             **_telemetry_done_kwargs(telemetry),
 }
             return
@@ -2181,6 +2817,9 @@ async def stream_ask_events(
             "change_notes": change_notes,
             "alternative_interpretations": list(alternative_interpretations or []),
             "cache_hit": cache_hit,
+            "engine_mode": engine_mode,
+            "sc_votes": sc_votes,
+            **s2sql_fields,
             "chart_spec": chart_spec,
             "analysis_mode": analysis_mode,
             "sandbox_code": sandbox_code,
@@ -2248,6 +2887,9 @@ async def stream_ask_events(
                 intent_type=intent_type,
                 datasource_id=datasource_id,
                 cache_hit=cache_hit,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
+                **s2sql_fields,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001 - 审计失败不影响已产出结果与 done 事件
@@ -2259,6 +2901,8 @@ async def stream_ask_events(
             "exec_status": "SUCCESS",
             "session_id": resolved_session_id,
             "turn_index": turn_index,
+            "engine_mode": engine_mode,
+            "sc_votes": sc_votes,
                     **_telemetry_done_kwargs(telemetry),
 }
     except DegradedMetricError as exc:
@@ -2284,6 +2928,8 @@ async def stream_ask_events(
                 intent_type=intent_type,
                 datasource_id=datasource_id,
                 cache_hit=cache_hit,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -2306,6 +2952,8 @@ async def stream_ask_events(
             "exec_status": "DEGRADED",
             "session_id": resolved_session_id,
             "turn_index": turn_index,
+            "engine_mode": engine_mode,
+            "sc_votes": sc_votes,
                     **_telemetry_done_kwargs(telemetry),
 }
     except Exception as exc:  # noqa: BLE001 - SSE 统一输出 error 事件
@@ -2331,6 +2979,8 @@ async def stream_ask_events(
                 intent_type=intent_type,
                 datasource_id=datasource_id,
                 cache_hit=cache_hit,
+                engine_mode=engine_mode,
+                sc_votes=sc_votes,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -2642,6 +3292,11 @@ def list_audit_logs(limit: int = 20) -> list[dict[str, Any]]:
                 "intent_type": row.get("intent_type"),
                 "datasource_id": row.get("datasource_id"),
                 "cache_hit": bool(row.get("cache_hit")),
+                "engine_mode": row.get("engine_mode") or "DSL",
+                "sc_votes": int(row.get("sc_votes") or 1),
+                "parsed_s2sql": row.get("parsed_s2sql"),
+                "corrected_s2sql": row.get("corrected_s2sql"),
+                "sc_consensus_score": row.get("sc_consensus_score"),
                 "model_version": row.get("model_version") or "base-27b",
                 "prompt_mode": row.get("prompt_mode") or "FULL",
                 "prompt_tokens": row.get("prompt_tokens"),

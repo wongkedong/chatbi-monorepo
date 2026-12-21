@@ -40,6 +40,7 @@ PHASE5B_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase5
 PHASE6A_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase6a.sql"
 PHASE6B_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase6b.sql"
 PHASE7A_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase7a.sql"
+PHASE8_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase8.sql"
 
 # Phase 3B-1 默认本地 Mock Webhook 告警通道（固定 UUID 保证幂等）
 DEFAULT_ALERT_CHANNEL_ID = "3b100000-0000-4000-8000-000000000001"
@@ -974,6 +975,11 @@ def _apply_phase7a_migration(cur: psycopg.Cursor) -> None:
     cur.execute(PHASE7A_MIGRATION_SQL.read_text(encoding="utf-8"))
 
 
+def _apply_phase8_migration(cur: psycopg.Cursor) -> None:
+    """应用 phase8.sql 幂等迁移：双引擎契约、两段式解析产物与记忆回流表。"""
+    cur.execute(PHASE8_MIGRATION_SQL.read_text(encoding="utf-8"))
+
+
 def seed_metadata(conn: psycopg.Connection) -> None:
     """重建并灌入元数据库（幂等）。"""
     with conn.cursor() as cur:
@@ -1060,6 +1066,8 @@ def seed_metadata(conn: psycopg.Connection) -> None:
         _apply_phase6b_migration(cur)
         # Phase 7A 幂等迁移：资产本体建模底座（实体/1:N 绑定/关系/字典/主数据）
         _apply_phase7a_migration(cur)
+        # Phase 8 幂等迁移：双引擎契约、两段式解析产物与记忆回流表
+        _apply_phase8_migration(cur)
     conn.commit()
 
 
@@ -1116,6 +1124,13 @@ def apply_phase7a_migration(conn: psycopg.Connection) -> None:
     """对外暴露的 Phase 7A 幂等迁移入口（执行 phase7a.sql）。"""
     with conn.cursor() as cur:
         _apply_phase7a_migration(cur)
+    conn.commit()
+
+
+def apply_phase8_migration(conn: psycopg.Connection) -> None:
+    """对外暴露的 Phase 8 幂等迁移入口（执行 phase8.sql）。"""
+    with conn.cursor() as cur:
+        _apply_phase8_migration(cur)
     conn.commit()
 
 

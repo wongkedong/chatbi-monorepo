@@ -1,0 +1,133 @@
+"""Phase 8 双引擎契约与两段式 parse/execute 请求响应模型。"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+EngineMode = Literal["DSL", "S2SQL", "AUTO"]
+
+
+def _normalize_engine_mode(value: Any) -> str:
+    text = str(value or "").strip().upper()
+    if text not in {"DSL", "S2SQL", "AUTO"}:
+        raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+    return text
+
+
+def _validate_sc_votes(value: Any) -> int:
+    try:
+        votes = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("sc_votes 必须为 1~9 的整数") from exc
+    if votes < 1 or votes > 9:
+        raise ValueError("sc_votes 必须为 1~9 的整数")
+    return votes
+
+
+class ParseRequest(BaseModel):
+    """两段式第一阶段：只解析与产出候选 SQL，不执行数仓查询。"""
+
+    question: str = Field(min_length=1)
+    session_id: str | None = None
+    force_engine_mode: EngineMode | None = None
+    force_model_version: str | None = None
+    force_sc_votes: int | None = None
+    routing_key: str | None = None
+
+    @field_validator("force_engine_mode", mode="before")
+    @classmethod
+    def _normalize_mode(cls, value: Any) -> str | None:
+        if value is None or value == "":
+            return None
+        return _normalize_engine_mode(value)
+
+    @field_validator("force_sc_votes", mode="before")
+    @classmethod
+    def _normalize_votes(cls, value: Any) -> int | None:
+        if value is None or value == "":
+            return None
+        return _validate_sc_votes(value)
+
+
+class ParseArtifact(BaseModel):
+    """persisted query_parse_artifact 记录视图（内部/测试复用）。"""
+
+    parse_id: str
+    query_id: str
+    user_id: str | None = None
+    session_id: str | None = None
+    engine_mode: str = "DSL"
+    question: str = ""
+    dsl: dict[str, Any] | None = None
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    physical_sql: str | None = None
+    caliber_card: dict[str, Any] | None = None
+    status: str = "READY"
+
+
+class ParseResponse(BaseModel):
+    query_id: str
+    parse_id: str
+    engine_mode: str = "DSL"
+    status: str
+    dsl: dict[str, Any] | None = None
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    physical_sql: str | None = None
+    sc_consensus_score: float | None = None
+    caliber_card: dict[str, Any] | None = None
+    sc_votes: int = 1
+    session_id: str | None = None
+    question: str = ""
+    intent_type: str = "NEW_QUERY"
+    change_notes: list[str] = Field(default_factory=list)
+
+
+class ExecuteRequest(BaseModel):
+    query_id: str = Field(min_length=1)
+    parse_id: str = Field(min_length=1)
+
+
+class ExecuteResponse(BaseModel):
+    trace_id: str
+    query_id: str
+    parse_id: str
+    status: str = "SUCCESS"
+    question: str = ""
+    user_id: str = ""
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    dsl: dict[str, Any] | None = None
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
+    physical_sql: str | None = None
+    compiled_sql: str | None = None
+    caliber_card: dict[str, Any] | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    row_count: int = 0
+    summary: str = ""
+    clarification_msg: str | None = None
+    masked_columns: list[str] = Field(default_factory=list)
+    chart_spec: dict[str, Any] | None = None
+    snapshot_id: str | None = None
+    session_id: str | None = None
+    turn_index: int | None = None
+    intent_type: str | None = None
+    change_notes: list[str] = Field(default_factory=list)
+    cache_hit: bool = False
+    analysis_mode: str = "SQL"
+    duration_ms: int = 0
+    error: str | None = None
+    zero_result_diagnosis: dict[str, Any] | None = None
+    degraded_pools: list[dict[str, Any]] = Field(default_factory=list)
+    model_version: str = "base-27b"
+    adapter_model_name: str = "base-27b"
+    prompt_mode: str = "FULL"
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    llm_latency_ms: int = 0
