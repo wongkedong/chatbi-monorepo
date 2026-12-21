@@ -1,0 +1,42 @@
+<!--
+  Phase 2.5 Task 1：ClickHouse 严格只读账号配置（users.d 热加载目录）
+  挂载至 /etc/clickhouse-server/users.d/readonly_user.xml
+
+  安全铁律：
+  1. ck_ro 挂载只读 profile（readonly = 1），除 SELECT 外一切语句
+     （INSERT / DDL / SET）均被服务端以 164 READONLY 拒绝；
+  2. 仅授权 trade_ck 库的 SELECT 权限，其余库（system 默认只读视图除外）
+     一律不可访问；
+  3. 资源上限在 profile 层预置兜底，运行期 HTTP settings 仍会显式下发。
+-->
+<clickhouse>
+    <profiles>
+        <ck_ro_profile>
+            <readonly>1</readonly>
+            <!-- readonly=1 用户无法逐查询修改 max_execution_time / max_bytes_to_read
+                 （服务端 READONLY 约束），二者由 profile 固定强制执行；
+                 readonly / max_result_rows / result_overflow_mode 允许逐查询下发。 -->
+            <max_execution_time>15</max_execution_time>
+            <max_result_rows>10000</max_result_rows>
+            <result_overflow_mode>break</result_overflow_mode>
+            <max_bytes_to_read>500000000</max_bytes_to_read>
+            <!-- Phase 3A：LEFT JOIN 缺失上期返回 NULL 而非 0（readonly=1 下不可逐查询修改，
+                 由 profile 固定启用；ds_manager 仍保留逐查询下发与兼容回退） -->
+            <join_use_nulls>1</join_use_nulls>
+        </ck_ro_profile>
+    </profiles>
+
+    <users>
+        <ck_ro>
+            <!-- 演示环境固定密码，与 datasource 注册包保持一致 -->
+            <password>ck_ro_pass</password>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>ck_ro_profile</profile>
+            <grants>
+                <query>GRANT SELECT ON trade_ck.*</query>
+            </grants>
+        </ck_ro>
+    </users>
+</clickhouse>

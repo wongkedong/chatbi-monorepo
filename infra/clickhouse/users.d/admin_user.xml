@@ -1,0 +1,22 @@
+<!--
+  Phase 4 Task 2：ClickHouse 批量灌库管理账号（仅用于离线数据重置/还原脚本）。
+
+  与只读账号 ck_ro（readonly=1 且仅 SELECT ON trade_ck.*）严格分离：
+  - ck_admin 仅由 scripts/phase4_datagen/load_pg_ck.py 用于 DDL 与 insert_df 高速灌库；
+  - 不供查询引擎 / AI / 前端使用，避免破坏只读安全红线。
+-->
+<clickhouse>
+    <users>
+        <ck_admin>
+            <password>ck_admin_pass</password>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT ALL ON *.*</query>
+            </grants>
+        </ck_admin>
+    </users>
+</clickhouse>

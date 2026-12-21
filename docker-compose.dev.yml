@@ -1,0 +1,23 @@
+# 仅用于本地开发：将数据库/Redis/ES 端口映射到宿主机，便于本机直接运行 core/ai/web
+services:
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+  elasticsearch:
+    ports:
+      - "${ES_PORT:-9200}:9200"
+  redis:
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+  mysql-risk:
+    ports:
+      - "${MYSQL_RISK_PORT:-3306}:3306"
+  clickhouse-trade:
+    ports:
+      - "${CLICKHOUSE_TRADE_PORT:-8123}:8123"
+  cokesandbox:
+    ports:
+      - "${SANDBOX_PORT:-8002}:8002"
+  cokecatalog:
+    environment:
+      IM_MOCK_ENABLED: "true"

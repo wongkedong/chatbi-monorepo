@@ -1,0 +1,73 @@
+groups:
+  - name: chatbi-governance-alerts
+    rules:
+      - alert: ChatbiObjectBroken
+        expr: chatbi_broken_objects_count > 0
+        for: 1m
+        labels:
+          severity: critical
+          service: cokecatalog
+        annotations:
+          summary: "ChatBI 数据对象熔断（{{ $labels.dialect }}）"
+          description: "方言 {{ $labels.dialect }} 存在 {{ $value }} 个 BROKEN 数据对象，请立即检查上游表结构漂移并执行巡检复检。"
+
+      - alert: ChatbiObjectUnhealthy
+        expr: chatbi_object_health_status < 1
+        for: 5m
+        labels:
+          severity: warning
+          service: cokecatalog
+        annotations:
+          summary: "ChatBI 数据对象健康状态异常（{{ $labels.object_id }}）"
+          description: "数据对象 {{ $labels.object_id }}（数据源 {{ $labels.ds_id }} / 方言 {{ $labels.dialect }}）健康状态异常（1=HEALTHY，0=WARNING，-1=BROKEN）。"
+
+      - alert: ChatbiInspectionRunFailed
+        expr: increase(chatbi_inspection_runs_total{result="failed"}[1h]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: cokecatalog
+        annotations:
+          summary: "ChatBI 自动巡检批次执行失败"
+          description: "最近 1 小时内存在巡检批次失败，请查看 meta_inspection_run 与 cokecatalog 日志。"
+
+  # Phase 3B-2：27B LoRA 多版本灰度延迟劣化与失败率告警
+  - name: chatbi-modelops-alerts
+    rules:
+      - alert: CokeAIHighLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, model_version, prompt_mode) (
+              rate(cokeai_llm_latency_seconds_bucket[5m])
+            )
+          ) > 8
+        for: 5m
+        labels:
+          severity: warning
+          service: cokeai
+        annotations:
+          summary: "CokeAI 模型版本 P95 延迟劣化（{{ $labels.model_version }} / {{ $labels.prompt_mode }}）"
+          description: "模型版本 {{ $labels.model_version }}（Prompt 模式 {{ $labels.prompt_mode }}）最近 5 分钟 P95 推理延迟超过 8 秒，请检查 vLLM Adapter 负载或灰度切流。"
+
+      - alert: CokeAIAdapterErrorRate
+        expr: |
+          (
+            sum by (model_version) (
+              rate(cokeai_llm_requests_total{status!="success"}[5m])
+            )
+            /
+            clamp_min(
+              sum by (model_version) (
+                rate(cokeai_llm_requests_total[5m])
+              ),
+              1e-9
+            )
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: cokeai
+        annotations:
+          summary: "CokeAI Adapter 请求失败率过高（{{ $labels.model_version }}）"
+          description: "模型版本 {{ $labels.model_version }} 最近 5 分钟失败率超过 5%，若为 LoRA Adapter 异常请将 ai_model_route.traffic_weight 调回 0 回滚至 base-27b 兜底。"

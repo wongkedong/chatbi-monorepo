@@ -1,0 +1,5094 @@
+{
+  "version": "1.0.0",
+  "seed": 20261220,
+  "dataset": "phase4_offline",
+  "question_count": 80,
+  "category_distribution": {
+    "single_table_zero_join": 10,
+    "multi_table_steiner_watermark": 10,
+    "nm_preaggregation": 10,
+    "formula_and_zero_division": 10,
+    "advanced_analytics": 12,
+    "multi_turn_context": 8,
+    "entity_disambiguation_and_zero_diag": 8,
+    "rls_and_pii_masking": 6,
+    "ck_high_freq_and_cross_ds_block": 6
+  },
+  "questions": [
+    {
+      "qid": "Q001",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18产品代码Y001至Y003、Y010的单位净值、累计净值、资产规模、杠杆率、现金比例和权益仓位",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_accumulated_nav",
+            "agg": "NONE",
+            "alias": "累计净值"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_leverage_ratio",
+            "agg": "NONE",
+            "alias": "杠杆率"
+          },
+          {
+            "pool_id": "pool_cash_ratio",
+            "agg": "NONE",
+            "alias": "现金比例"
+          },
+          {
+            "pool_id": "pool_equity_position_ratio",
+            "agg": "NONE",
+            "alias": "权益仓位"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y003",
+                "Y010"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", nav AS \"单位净值\", accumulated_nav AS \"累计净值\", aum AS \"资产规模\", leverage_ratio AS \"杠杆率\", cash_ratio AS \"现金比例\", equity_position_ratio AS \"权益仓位\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code IN ('Y001','Y002','Y003','Y010') ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q002",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查权益类产品的产品代码、产品名称、风险等级、投资风格、管理费率和托管费率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_risk_level",
+            "agg": "NONE",
+            "alias": "风险等级"
+          },
+          {
+            "pool_id": "pool_invest_style",
+            "agg": "NONE",
+            "alias": "投资风格"
+          },
+          {
+            "pool_id": "pool_management_fee_rate",
+            "agg": "NONE",
+            "alias": "管理费率"
+          },
+          {
+            "pool_id": "pool_custodian_fee_rate",
+            "agg": "NONE",
+            "alias": "托管费率"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", prod_name AS \"产品名称\", risk_level AS \"风险等级\", invest_style AS \"投资风格\", management_fee_rate AS \"管理费率\", custodian_fee_rate AS \"托管费率\" FROM dwd_prod_info WHERE prod_type = '01' ORDER BY prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q003",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18资产规模前10产品的产品代码、单位净值、资产规模和持仓份额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", nav AS \"单位净值\", aum AS \"资产规模\", holding_share AS \"持仓份额\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' ORDER BY aum DESC, prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q004",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001、Y002、Y003的近1月收益率、今年以来收益率、最大回撤、夏普比率、年化波动率、业绩比较基准收益率和超额收益",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "NONE",
+            "alias": "近1月收益率"
+          },
+          {
+            "pool_id": "pool_return_ytd",
+            "agg": "NONE",
+            "alias": "今年以来收益率"
+          },
+          {
+            "pool_id": "pool_max_drawdown",
+            "agg": "NONE",
+            "alias": "最大回撤"
+          },
+          {
+            "pool_id": "pool_sharpe_ratio",
+            "agg": "NONE",
+            "alias": "夏普比率"
+          },
+          {
+            "pool_id": "pool_annualized_volatility",
+            "agg": "NONE",
+            "alias": "年化波动率"
+          },
+          {
+            "pool_id": "pool_benchmark_return",
+            "agg": "NONE",
+            "alias": "业绩比较基准收益率"
+          },
+          {
+            "pool_id": "pool_excess_return",
+            "agg": "NONE",
+            "alias": "超额收益"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y003"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", return_1m AS \"近1月收益率\", return_ytd AS \"今年以来收益率\", max_drawdown AS \"最大回撤\", sharpe_ratio AS \"夏普比率\", annualized_volatility AS \"年化波动率\", benchmark_return AS \"业绩比较基准收益率\", excess_return AS \"超额收益\" FROM dws_prod_perf_daily WHERE trade_date = '2026-12-17' AND prod_code IN ('Y001','Y002','Y003') ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q005",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查固收类产品的产品代码、产品名称、产品状态、投资风格、成立日期、管理费率、最低申购金额和规模上限",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_prod_status",
+            "agg": "NONE",
+            "alias": "产品状态"
+          },
+          {
+            "pool_id": "pool_invest_style",
+            "agg": "NONE",
+            "alias": "投资风格"
+          },
+          {
+            "pool_id": "pool_setup_date",
+            "agg": "NONE",
+            "alias": "成立日期"
+          },
+          {
+            "pool_id": "pool_management_fee_rate",
+            "agg": "NONE",
+            "alias": "管理费率"
+          },
+          {
+            "pool_id": "pool_min_purchase_amount",
+            "agg": "NONE",
+            "alias": "最低申购金额"
+          },
+          {
+            "pool_id": "pool_fund_size_limit",
+            "agg": "NONE",
+            "alias": "规模上限"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "固收类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 15
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", prod_name AS \"产品名称\", prod_status AS \"产品状态\", invest_style AS \"投资风格\", setup_date AS \"成立日期\", management_fee_rate AS \"管理费率\", min_purchase_amount AS \"最低申购金额\", fund_size_limit AS \"规模上限\" FROM dwd_prod_info WHERE prod_type = '02' ORDER BY prod_code ASC LIMIT 15",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q006",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查资产大类为债券且信用评级为AAA的证券代码、证券简称、二级行业、交易所、评级和票面利率前20条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_sec_code",
+            "agg": "NONE",
+            "alias": "证券代码"
+          },
+          {
+            "pool_id": "pool_sec_name",
+            "agg": "NONE",
+            "alias": "证券简称"
+          },
+          {
+            "pool_id": "pool_sec_industry_l2",
+            "agg": "NONE",
+            "alias": "二级行业"
+          },
+          {
+            "pool_id": "pool_sec_exchange",
+            "agg": "NONE",
+            "alias": "交易所"
+          },
+          {
+            "pool_id": "pool_sec_credit_rating",
+            "agg": "NONE",
+            "alias": "信用评级"
+          },
+          {
+            "pool_id": "pool_sec_coupon_rate",
+            "agg": "NONE",
+            "alias": "票面利率"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_sec_asset_class",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "债券"
+              ]
+            },
+            {
+              "pool_id": "pool_sec_credit_rating",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "AAA"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_sec_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 20
+      },
+      "reference_sql": "SELECT sec_code AS \"证券代码\", sec_name AS \"证券简称\", industry_l2 AS \"二级行业\", exchange AS \"交易所\", credit_rating AS \"信用评级\", coupon_rate AS \"票面利率\" FROM dim_security_info WHERE asset_class = '债券' AND credit_rating = 'AAA' ORDER BY sec_code ASC LIMIT 20",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q007",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查DESK_B交易台的交易员编号、交易员姓名、交易员角色、经纪商名称、交易员邮箱和交易员入职日期前15条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trader_id",
+            "agg": "NONE",
+            "alias": "交易员编号"
+          },
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "alias": "交易员姓名"
+          },
+          {
+            "pool_id": "pool_trader_role",
+            "agg": "NONE",
+            "alias": "交易员角色"
+          },
+          {
+            "pool_id": "pool_broker_name",
+            "agg": "NONE",
+            "alias": "经纪商名称"
+          },
+          {
+            "pool_id": "pool_trader_email",
+            "agg": "NONE",
+            "alias": "交易员邮箱"
+          },
+          {
+            "pool_id": "pool_trader_hire_date",
+            "agg": "NONE",
+            "alias": "交易员入职日期"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_desk",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DESK_B"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trader_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 15
+      },
+      "reference_sql": "SELECT trader_id AS \"交易员编号\", trader_name AS \"交易员姓名\", role AS \"交易员角色\", broker_name AS \"经纪商名称\", trader_email AS \"交易员邮箱\", hire_date AS \"交易员入职日期\" FROM dim_trader_broker WHERE desk_id = 'DESK_B' ORDER BY trader_id ASC LIMIT 15",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q008",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查2026-12-18交易台DESK_A、部门DEPT_CREDIT各产品的交易标的代码、交易台编码、交易部门编码、资金流入、资金流出、净流入和成交笔数前10条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_dept",
+            "agg": "NONE",
+            "alias": "交易部门编码"
+          },
+          {
+            "pool_id": "pool_ck_inflow",
+            "agg": "SUM",
+            "alias": "资金流入"
+          },
+          {
+            "pool_id": "pool_ck_outflow",
+            "agg": "SUM",
+            "alias": "资金流出"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          },
+          {
+            "pool_id": "pool_ck_trade_count",
+            "agg": "SUM",
+            "alias": "成交笔数"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_desk",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DESK_A"
+              ]
+            },
+            {
+              "pool_id": "pool_ck_dept",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DEPT_CREDIT"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", desk_id AS \"交易台编码\", dept_code AS \"交易部门编码\", SUM(inflow_amount) AS \"资金流入\", SUM(outflow_amount) AS \"资金流出\", SUM(net_inflow) AS \"净流入\", SUM(trade_count) AS \"成交笔数\" FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' AND desk_id = 'DESK_A' AND dept_code = 'DEPT_CREDIT' GROUP BY prod_code, desk_id, dept_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q009",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查2026-12-18交易标的代码Y001的成交编号、证券代码、买卖方向、成交数量、成交价格、成交金额、手续费、佣金和滑点前20条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_exec_id",
+            "agg": "NONE",
+            "alias": "成交编号"
+          },
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_sec_code",
+            "agg": "NONE",
+            "alias": "成交证券代码"
+          },
+          {
+            "pool_id": "pool_ck_side",
+            "agg": "NONE",
+            "alias": "买卖方向"
+          },
+          {
+            "pool_id": "pool_ck_quantity",
+            "agg": "NONE",
+            "alias": "成交数量"
+          },
+          {
+            "pool_id": "pool_ck_price",
+            "agg": "NONE",
+            "alias": "成交价格"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "NONE",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "NONE",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_ck_commission",
+            "agg": "NONE",
+            "alias": "佣金"
+          },
+          {
+            "pool_id": "pool_ck_slippage_bps",
+            "agg": "NONE",
+            "alias": "滑点"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_exec_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 20
+      },
+      "reference_sql": "SELECT exec_id AS \"成交编号\", prod_code AS \"交易标的代码\", sec_code AS \"成交证券代码\", side AS \"买卖方向\", quantity AS \"成交数量\", price AS \"成交价格\", trade_amount AS \"成交金额\", fee_amount AS \"手续费\", commission_amount AS \"佣金\", slippage_bps AS \"滑点\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' ORDER BY exec_id ASC LIMIT 20",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q010",
+      "category": "single_table_zero_join",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查DEPT_EQUITY部门的交易员编号、交易员姓名、交易员手机号、交易员角色、经纪商名称和交易员入职日期前10条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trader_id",
+            "agg": "NONE",
+            "alias": "交易员编号"
+          },
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "alias": "交易员姓名"
+          },
+          {
+            "pool_id": "pool_trader_phone",
+            "agg": "NONE",
+            "alias": "交易员手机号"
+          },
+          {
+            "pool_id": "pool_trader_role",
+            "agg": "NONE",
+            "alias": "交易员角色"
+          },
+          {
+            "pool_id": "pool_broker_name",
+            "agg": "NONE",
+            "alias": "经纪商名称"
+          },
+          {
+            "pool_id": "pool_trader_hire_date",
+            "agg": "NONE",
+            "alias": "交易员入职日期"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_dept",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DEPT_EQUITY"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trader_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT trader_id AS \"交易员编号\", trader_name AS \"交易员姓名\", trader_phone AS \"交易员手机号\", role AS \"交易员角色\", broker_name AS \"经纪商名称\", hire_date AS \"交易员入职日期\" FROM dim_trader_broker WHERE dept_code = 'DEPT_EQUITY' ORDER BY trader_id ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q011",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品类型为权益类的产品代码、产品名称、持仓份额、单位净值、近1月收益率、夏普比率和超额收益",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "NONE",
+            "alias": "近1月收益率"
+          },
+          {
+            "pool_id": "pool_sharpe_ratio",
+            "agg": "NONE",
+            "alias": "夏普比率"
+          },
+          {
+            "pool_id": "pool_excess_return",
+            "agg": "NONE",
+            "alias": "超额收益"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.holding_share AS \"持仓份额\", v.nav AS \"单位净值\", p.return_1m AS \"近1月收益率\", p.sharpe_ratio AS \"夏普比率\", p.excess_return AS \"超额收益\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_type = '01' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q012",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日风险等级R4产品的产品代码、产品名称、资产规模、今年以来收益率、最大回撤和夏普比率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_return_ytd",
+            "agg": "NONE",
+            "alias": "今年以来收益率"
+          },
+          {
+            "pool_id": "pool_max_drawdown",
+            "agg": "NONE",
+            "alias": "最大回撤"
+          },
+          {
+            "pool_id": "pool_sharpe_ratio",
+            "agg": "NONE",
+            "alias": "夏普比率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_risk_level",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "R4"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.aum AS \"资产规模\", p.return_ytd AS \"今年以来收益率\", p.max_drawdown AS \"最大回撤\", p.sharpe_ratio AS \"夏普比率\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.risk_level = 'R4' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q013",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品类型为权益类产品中持仓份额前3的产品代码、产品名称、持仓份额和近1月收益率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "NONE",
+            "alias": "近1月收益率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 3
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.holding_share AS \"持仓份额\", p.return_1m AS \"近1月收益率\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_type = '01' ORDER BY v.holding_share DESC, m.prod_code ASC LIMIT 3",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q014",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001、Y002、Y010的产品代码、产品名称、单位净值、累计净值、业绩比较基准收益率和超额收益",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_accumulated_nav",
+            "agg": "NONE",
+            "alias": "累计净值"
+          },
+          {
+            "pool_id": "pool_benchmark_return",
+            "agg": "NONE",
+            "alias": "业绩比较基准收益率"
+          },
+          {
+            "pool_id": "pool_excess_return",
+            "agg": "NONE",
+            "alias": "超额收益"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y010"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.nav AS \"单位净值\", v.accumulated_nav AS \"累计净值\", p.benchmark_return AS \"业绩比较基准收益率\", p.excess_return AS \"超额收益\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_code IN ('Y001','Y002','Y010') ORDER BY m.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q015",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品类型为混合类的产品代码、产品名称、管理费率、资产规模、今年以来收益率和最大回撤",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_management_fee_rate",
+            "agg": "NONE",
+            "alias": "管理费率"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_return_ytd",
+            "agg": "NONE",
+            "alias": "今年以来收益率"
+          },
+          {
+            "pool_id": "pool_max_drawdown",
+            "agg": "NONE",
+            "alias": "最大回撤"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "混合类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", m.management_fee_rate AS \"管理费率\", v.aum AS \"资产规模\", p.return_ytd AS \"今年以来收益率\", p.max_drawdown AS \"最大回撤\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_type = '03' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q016",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品类型为固收类且风险等级为R2的产品代码、产品名称、风险等级、单位净值、资产规模、近1月收益率和夏普比率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_risk_level",
+            "agg": "NONE",
+            "alias": "风险等级"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "NONE",
+            "alias": "近1月收益率"
+          },
+          {
+            "pool_id": "pool_sharpe_ratio",
+            "agg": "NONE",
+            "alias": "夏普比率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "固收类"
+              ]
+            },
+            {
+              "pool_id": "pool_risk_level",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "R2"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", m.risk_level AS \"风险等级\", v.nav AS \"单位净值\", v.aum AS \"资产规模\", p.return_1m AS \"近1月收益率\", p.sharpe_ratio AS \"夏普比率\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_type = '02' AND m.risk_level = 'R2' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q017",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日风险等级R3产品的产品代码、产品名称、持仓份额、近1月收益率和年化波动率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "NONE",
+            "alias": "近1月收益率"
+          },
+          {
+            "pool_id": "pool_annualized_volatility",
+            "agg": "NONE",
+            "alias": "年化波动率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_risk_level",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "R3"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.holding_share AS \"持仓份额\", p.return_1m AS \"近1月收益率\", p.annualized_volatility AS \"年化波动率\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.risk_level = 'R3' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q018",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日投资风格为量化投资产品的产品代码、产品名称、单位净值、今年以来收益率、超额收益和最大回撤",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_return_ytd",
+            "agg": "NONE",
+            "alias": "今年以来收益率"
+          },
+          {
+            "pool_id": "pool_excess_return",
+            "agg": "NONE",
+            "alias": "超额收益"
+          },
+          {
+            "pool_id": "pool_max_drawdown",
+            "agg": "NONE",
+            "alias": "最大回撤"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_invest_style",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "量化投资"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 120
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.nav AS \"单位净值\", p.return_ytd AS \"今年以来收益率\", p.excess_return AS \"超额收益\", p.max_drawdown AS \"最大回撤\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.invest_style = '量化投资' ORDER BY m.prod_code ASC LIMIT 120",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q019",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日近1月收益率前5产品的产品代码、产品名称、近1月收益率、超额收益和夏普比率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "SUM",
+            "alias": "近1月收益率"
+          },
+          {
+            "pool_id": "pool_excess_return",
+            "agg": "SUM",
+            "alias": "超额收益"
+          },
+          {
+            "pool_id": "pool_sharpe_ratio",
+            "agg": "SUM",
+            "alias": "夏普比率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 5
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", p.return_1m AS \"近1月收益率\", p.excess_return AS \"超额收益\", p.sharpe_ratio AS \"夏普比率\" FROM dwd_prod_info m JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' ORDER BY p.return_1m DESC, m.prod_code ASC LIMIT 5",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q020",
+      "category": "multi_table_steiner_watermark",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日风险等级R4且成立日期最早的5只产品的产品代码、产品名称、成立日期、持仓份额、累计净值和年化波动率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_setup_date",
+            "agg": "NONE",
+            "alias": "成立日期"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_accumulated_nav",
+            "agg": "NONE",
+            "alias": "累计净值"
+          },
+          {
+            "pool_id": "pool_annualized_volatility",
+            "agg": "NONE",
+            "alias": "年化波动率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_risk_level",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "R4"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_setup_date",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 5
+      },
+      "reference_sql": "SELECT m.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", m.setup_date AS \"成立日期\", v.holding_share AS \"持仓份额\", v.accumulated_nav AS \"累计净值\", p.annualized_volatility AS \"年化波动率\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.risk_level = 'R4' ORDER BY m.setup_date ASC, m.prod_code ASC LIMIT 5",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q021",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、资产规模和申赎金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q022",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、资产规模和申购金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_flow_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "申购"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND flow_type = 'SUBSCRIBE' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q023",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、单位净值和赎回金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_flow_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "赎回"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.nav AS \"单位净值\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND flow_type = 'REDEEM' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q024",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、资产规模和申赎笔数",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_id",
+            "agg": "COUNT",
+            "alias": "申赎笔数"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎笔数\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, COUNT(flow_id) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q025",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、持仓份额和确认份额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_flow_confirm_share",
+            "agg": "SUM",
+            "alias": "确认份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.holding_share AS \"持仓份额\", f.agg_val AS \"确认份额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(confirm_share) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q026",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18通过银行代销渠道各产品的产品代码、资产规模和申赎金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_flow_channel",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "银行代销"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND channel = '银行代销' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q027",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18产品代码Y001至Y005的资产规模和申赎金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y003",
+                "Y004",
+                "Y005"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND prod_code IN ('Y001','Y002','Y003','Y004','Y005') GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' AND v.prod_code IN ('Y001','Y002','Y003','Y004','Y005') ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q028",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-17各产品的产品代码、资产规模和申赎金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-17",
+          "end_date": "2026-12-17"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.aum AS \"资产规模\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-17' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-17' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q029",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-11-18各产品的产品代码、累计净值和申购金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_accumulated_nav",
+            "agg": "NONE",
+            "alias": "累计净值"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-11-18",
+          "end_date": "2026-11-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_flow_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "申购"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.accumulated_nav AS \"累计净值\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-11-18' AND flow_type = 'SUBSCRIBE' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-11-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q030",
+      "category": "nm_preaggregation",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18各产品的产品代码、单位净值和分红金额合计",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_flow_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "分红"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.nav AS \"单位净值\", f.agg_val AS \"申赎金额\" FROM dws_prod_val_daily v JOIN (SELECT prod_code, trade_date, SUM(amount) AS agg_val FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND flow_type = 'DIVIDEND' GROUP BY prod_code, trade_date) f ON v.prod_code = f.prod_code AND v.trade_date = f.trade_date WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q031",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新统计日限额使用率大于等于80%的限额编号、限额名称、限额上限、占用敞口和限额使用率前100条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "alias": "限额编号"
+          },
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_limit_cap",
+            "agg": "SUM",
+            "alias": "限额上限"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          },
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "alias": "限额使用率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_limit_usage_rate",
+              "agg": "NONE",
+              "op": "GTE",
+              "value": [
+                80
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "WITH x AS (SELECT r.limit_id, r.limit_name, r.limit_cap, u.used_exposure, CASE WHEN r.limit_cap = 0 THEN NULL ELSE ROUND(u.used_exposure * 100.0 / NULLIF(r.limit_cap, 0), 2) END AS rate FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id = u.limit_id AND u.trade_date = '2026-12-18') SELECT limit_id AS \"限额编号\", limit_name AS \"限额名称\", limit_cap AS \"限额上限\", used_exposure AS \"占用敞口\", rate AS \"限额使用率\" FROM x WHERE rate >= 80 ORDER BY limit_id ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q032",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新统计日限额上限小于等于0的限额编号、限额名称、限额上限、占用敞口和限额使用率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "alias": "限额编号"
+          },
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_limit_cap",
+            "agg": "SUM",
+            "alias": "限额上限"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          },
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "alias": "限额使用率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_limit_id",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "LIM003",
+                "LIM006"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "WITH x AS (SELECT r.limit_id, r.limit_name, r.limit_cap, u.used_exposure, CASE WHEN r.limit_cap = 0 THEN NULL ELSE ROUND(u.used_exposure * 100.0 / NULLIF(r.limit_cap, 0), 2) END AS rate FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id = u.limit_id AND u.trade_date = '2026-12-18' WHERE r.limit_id IN ('LIM003','LIM006')) SELECT limit_id AS \"限额编号\", limit_name AS \"限额名称\", limit_cap AS \"限额上限\", used_exposure AS \"占用敞口\", rate AS \"限额使用率\" FROM x ORDER BY limit_id ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q033",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的平均超额收益",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_avg_excess_return",
+            "agg": "NONE",
+            "alias": "平均超额收益"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", ROUND(CAST(SUM(excess_return) / NULLIF(COUNT(excess_return), 0) AS DECIMAL(38, 8)), 2) AS \"平均超额收益\" FROM dws_prod_perf_daily WHERE trade_date = '2026-12-17' AND prod_code = 'Y001' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q034",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前交易台DESK_A各产品的交易标的代码、资金流入、净流入和净流入占比",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_inflow",
+            "agg": "SUM",
+            "alias": "资金流入"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          },
+          {
+            "pool_id": "pool_net_inflow_ratio",
+            "agg": "NONE",
+            "alias": "净流入占比"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_desk",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DESK_A"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(inflow_amount) AS \"资金流入\", SUM(net_inflow) AS \"净流入\", ROUND(SUM(net_inflow) * 100.0 / NULLIF(SUM(inflow_amount), 0), 2) AS \"净流入占比\" FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' AND desk_id = 'DESK_A' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q035",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前交易台DESK_A各产品的单位成交平均滑点前10条",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_avg_slippage_per_trade",
+            "agg": "NONE",
+            "alias": "单位成交平均滑点"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_desk",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "DESK_A"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", ROUND(SUM(slippage_bps) / NULLIF(COUNT(exec_id), 0), 2) AS \"单位成交平均滑点\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND desk_id = 'DESK_A' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q036",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前交易标的代码Y001的成交金额、手续费和手续费率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_fee_rate_bps",
+            "agg": "NONE",
+            "alias": "手续费率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\", ROUND(SUM(fee_amount) * 10000.0 / NULLIF(SUM(trade_amount), 0), 2) AS \"手续费率\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q037",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的现金比例和现金占比",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_cash_ratio",
+            "agg": "NONE",
+            "alias": "现金比例"
+          },
+          {
+            "pool_id": "pool_cash_position_percent",
+            "agg": "NONE",
+            "alias": "现金占比"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", cash_ratio AS \"现金比例\", ROUND(CAST(SUM(cash_ratio) * 100.0 / NULLIF(COUNT(cash_ratio), 0) AS DECIMAL(38, 8)), 2) AS \"现金占比\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code, cash_ratio ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q038",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的权益仓位、资产规模和权益仓位加权均值",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_equity_position_ratio",
+            "agg": "NONE",
+            "alias": "权益仓位"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          },
+          {
+            "pool_id": "pool_equity_position_weighted",
+            "agg": "NONE",
+            "alias": "权益仓位加权均值"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", equity_position_ratio AS \"权益仓位\", aum AS \"资产规模\", ROUND(CAST(SUM(equity_position_ratio * aum) * 100.0 / NULLIF(SUM(aum), 0) AS DECIMAL(38, 8)), 2) AS \"权益仓位加权均值\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code, equity_position_ratio, aum ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q039",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18产品代码Y001至Y005的产品代码和申赎净额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_net_subscribe_amount",
+            "agg": "NONE",
+            "alias": "申赎净额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y003",
+                "Y004",
+                "Y005"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", ROUND(SUM(CASE WHEN flow_type = 'SUBSCRIBE' THEN amount ELSE 0 END) - SUM(CASE WHEN flow_type = 'REDEEM' THEN amount ELSE 0 END), 2) AS \"申赎净额\" FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND prod_code IN ('Y001','Y002','Y003','Y004','Y005') GROUP BY prod_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q040",
+      "category": "formula_and_zero_division",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18产品代码Y001至Y005的产品代码和平均申赎金额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_avg_flow_amount",
+            "agg": "NONE",
+            "alias": "平均申赎金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "IN",
+              "value": [
+                "Y001",
+                "Y002",
+                "Y003",
+                "Y004",
+                "Y005"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", ROUND(SUM(amount) / NULLIF(COUNT(flow_id), 0), 2) AS \"平均申赎金额\" FROM dwd_prod_flow_detail WHERE trade_date = '2026-12-18' AND prod_code IN ('Y001','Y002','Y003','Y004','Y005') GROUP BY prod_code ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q041",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的持仓份额及持仓份额同比增长上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "YOY",
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "持仓份额"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(holding_share) AS cur FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code) SELECT c.prod_code AS \"产品代码\", c.cur AS \"持仓份额\", p0.prev AS \"持仓份额上期值\", (c.cur - p0.prev) AS \"持仓份额变动额\", ROUND((c.cur - p0.prev) * 100.0 / NULLIF(ABS(p0.prev), 0), 2) AS \"持仓份额增长率\" FROM c LEFT JOIN (SELECT prod_code, SUM(holding_share) AS prev FROM dws_prod_val_daily WHERE trade_date = '2025-12-18' AND prod_code = 'Y001' GROUP BY prod_code) p0 ON c.prod_code = p0.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q042",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y006的持仓份额及持仓份额环比上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y006"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "MOM",
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "持仓份额"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(holding_share) AS cur FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y006' GROUP BY prod_code) SELECT c.prod_code AS \"产品代码\", c.cur AS \"持仓份额\", p0.prev AS \"持仓份额上期值\", (c.cur - p0.prev) AS \"持仓份额变动额\", ROUND((c.cur - p0.prev) * 100.0 / NULLIF(ABS(p0.prev), 0), 2) AS \"持仓份额增长率\" FROM c LEFT JOIN (SELECT prod_code, SUM(holding_share) AS prev FROM dws_prod_val_daily WHERE trade_date = '2026-11-18' AND prod_code = 'Y006' GROUP BY prod_code) p0 ON c.prod_code = p0.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q043",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的持仓份额及持仓份额日环比上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "DOD",
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "持仓份额"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(holding_share) AS cur FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code IN ('Y001') GROUP BY prod_code) SELECT c.prod_code AS \"产品代码\", c.cur AS \"持仓份额\", p0.prev AS \"持仓份额上期值\", (c.cur - p0.prev) AS \"持仓份额变动额\", ROUND((c.cur - p0.prev) * 100.0 / NULLIF(ABS(p0.prev), 0), 2) AS \"持仓份额增长率\" FROM c LEFT JOIN (SELECT prod_code, SUM(holding_share) AS prev FROM dws_prod_val_daily WHERE trade_date = '2026-12-17' AND prod_code IN ('Y001') GROUP BY prod_code) p0 ON c.prod_code = p0.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q044",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y001的持仓份额及持仓份额环比与同比上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "MOM",
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "持仓份额环比"
+          },
+          {
+            "type": "YOY",
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "持仓份额同比"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(holding_share) AS cur FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code) SELECT c.prod_code AS \"产品代码\", c.cur AS \"持仓份额\", p0.prev AS \"持仓份额环比上期值\", (c.cur - p0.prev) AS \"持仓份额环比变动额\", ROUND((c.cur - p0.prev) * 100.0 / NULLIF(ABS(p0.prev), 0), 2) AS \"持仓份额环比增长率\", p1.prev AS \"持仓份额同比上期值\", (c.cur - p1.prev) AS \"持仓份额同比变动额\", ROUND((c.cur - p1.prev) * 100.0 / NULLIF(ABS(p1.prev), 0), 2) AS \"持仓份额同比增长率\" FROM c LEFT JOIN (SELECT prod_code, SUM(holding_share) AS prev FROM dws_prod_val_daily WHERE trade_date = '2026-11-18' AND prod_code = 'Y001' GROUP BY prod_code) p0 ON c.prod_code = p0.prod_code LEFT JOIN (SELECT prod_code, SUM(holding_share) AS prev FROM dws_prod_val_daily WHERE trade_date = '2025-12-18' AND prod_code IN ('Y001','Y002') GROUP BY prod_code) p1 ON c.prod_code = p1.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q045",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日各产品类型资产规模前2的产品类型、产品名称、资产规模和类内排名",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_type",
+            "agg": "NONE",
+            "alias": "产品类型"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_type",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100,
+        "window_rank": {
+          "partition_by": [
+            "pool_prod_type"
+          ],
+          "order_by_pool_id": "pool_aum",
+          "agg": "SUM",
+          "direction": "DESC",
+          "top_n": 2,
+          "rank_alias": "类内排名"
+        }
+      },
+      "reference_sql": "WITH base AS (SELECT m.prod_type, m.prod_name, SUM(v.aum) AS aum FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-18' GROUP BY m.prod_type, m.prod_name), ranked AS (SELECT prod_type, prod_name, aum, ROW_NUMBER() OVER (PARTITION BY prod_type ORDER BY aum DESC) AS rn FROM base) SELECT prod_type AS \"产品类型\", prod_name AS \"产品名称\", aum AS \"资产规模\", rn AS \"类内排名\" FROM ranked WHERE rn <= 2 ORDER BY prod_type ASC, aum DESC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q046",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日各风险等级持仓份额前2的风险等级、产品名称、持仓份额和类内排名",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_risk_level",
+            "agg": "NONE",
+            "alias": "风险等级"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_risk_level",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100,
+        "window_rank": {
+          "partition_by": [
+            "pool_risk_level"
+          ],
+          "order_by_pool_id": "pool_holding_share",
+          "agg": "SUM",
+          "direction": "DESC",
+          "top_n": 2,
+          "rank_alias": "类内排名"
+        }
+      },
+      "reference_sql": "WITH base AS (SELECT m.risk_level, m.prod_name, SUM(v.holding_share) AS hs FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-18' GROUP BY m.risk_level, m.prod_name), ranked AS (SELECT risk_level, prod_name, hs, ROW_NUMBER() OVER (PARTITION BY risk_level ORDER BY hs DESC) AS rn FROM base) SELECT risk_level AS \"风险等级\", prod_name AS \"产品名称\", hs AS \"持仓份额\", rn AS \"类内排名\" FROM ranked WHERE rn <= 2 ORDER BY risk_level ASC, hs DESC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q047",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查产品代码Y001近5个交易日（截止2026-12-18）每日交易日期、持仓份额及近5交易日均值",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trade_date",
+            "agg": "NONE",
+            "alias": "交易日期"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "RELATIVE",
+          "relative_unit": "TRADING_DAY",
+          "relative_value": 5,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trade_date",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "rolling": [
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "AVG",
+            "window_size": 5,
+            "unit": "TRADING_DAY",
+            "alias": "近5交易日均值"
+          }
+        ]
+      },
+      "reference_sql": "WITH base AS (SELECT trade_date, SUM(holding_share) AS hs FROM dws_prod_val_daily WHERE prod_code = 'Y001' GROUP BY trade_date), win AS (SELECT trade_date, hs, AVG(hs) OVER (ORDER BY trade_date ASC ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS avg5 FROM base) SELECT trade_date AS \"交易日期\", hs AS \"持仓份额\", avg5 AS \"近5交易日均值\" FROM win WHERE trade_date BETWEEN '2026-12-14' AND '2026-12-18' ORDER BY trade_date ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q048",
+      "category": "advanced_analytics",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查最新交易日产品代码Y002近5个交易日的交易日期、近1月收益率及近5交易日均值",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trade_date",
+            "agg": "NONE",
+            "alias": "交易日期"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "SUM",
+            "alias": "近1月收益率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "RELATIVE",
+          "relative_unit": "TRADING_DAY",
+          "relative_value": 5,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y002"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trade_date",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "rolling": [
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "AVG",
+            "window_size": 5,
+            "unit": "TRADING_DAY",
+            "alias": "近5交易日均值"
+          }
+        ]
+      },
+      "reference_sql": "WITH base AS (SELECT trade_date, SUM(return_1m) AS r1m FROM dws_prod_perf_daily WHERE prod_code = 'Y002' GROUP BY trade_date), win AS (SELECT trade_date, r1m, AVG(r1m) OVER (ORDER BY trade_date ASC ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS avg5 FROM base) SELECT trade_date AS \"交易日期\", r1m AS \"近1月收益率\", avg5 AS \"近5交易日均值\" FROM win WHERE trade_date BETWEEN '2026-12-11' AND '2026-12-17' ORDER BY trade_date ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q049",
+      "category": "advanced_analytics",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前交易标的代码Y001的净流入及净流入环比上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "MOM",
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "净流入"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(net_inflow) AS cur FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y001' GROUP BY prod_code), p AS (SELECT prod_code, SUM(net_inflow) AS prev FROM dws_trade_flow_daily WHERE trade_date = '2026-11-18' AND prod_code = 'Y001' GROUP BY prod_code) SELECT c.prod_code AS \"交易标的代码\", c.cur AS \"净流入\", p.prev AS \"净流入上期值\", c.cur - p.prev AS \"净流入变动额\", ROUND((c.cur - p.prev) * 100.0 / nullIf(abs(p.prev), 0), 2) AS \"净流入增长率\" FROM c LEFT JOIN p ON c.prod_code = p.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q050",
+      "category": "advanced_analytics",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前交易标的代码Y111的净流入及净流入同比上期值、变动额和增长率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y111"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "comparisons": [
+          {
+            "type": "YOY",
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "output_mode": "RATE_AND_DIFF",
+            "alias_prefix": "净流入"
+          }
+        ]
+      },
+      "reference_sql": "WITH c AS (SELECT prod_code, SUM(net_inflow) AS cur FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y111' GROUP BY prod_code), p AS (SELECT prod_code, SUM(net_inflow) AS prev FROM dws_trade_flow_daily WHERE trade_date = '2025-12-18' AND prod_code = 'Y111' GROUP BY prod_code) SELECT c.prod_code AS \"交易标的代码\", c.cur AS \"净流入\", p.prev AS \"净流入上期值\", c.cur - p.prev AS \"净流入变动额\", ROUND((c.cur - p.prev) * 100.0 / nullIf(abs(p.prev), 0), 2) AS \"净流入增长率\" FROM c LEFT JOIN p ON c.prod_code = p.prod_code ORDER BY c.prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q051",
+      "category": "advanced_analytics",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前各交易台净流入前2的交易台编码、交易标的代码、净流入和台桌内排名",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100,
+        "window_rank": {
+          "partition_by": [
+            "pool_ck_desk"
+          ],
+          "order_by_pool_id": "pool_ck_net_inflow",
+          "agg": "SUM",
+          "direction": "DESC",
+          "top_n": 2,
+          "rank_alias": "类内排名"
+        }
+      },
+      "reference_sql": "WITH base AS (SELECT desk_id, prod_code, SUM(net_inflow) AS nf FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' GROUP BY desk_id, prod_code), ranked AS (SELECT desk_id, prod_code, nf, ROW_NUMBER() OVER (PARTITION BY desk_id ORDER BY nf DESC) AS rn FROM base) SELECT desk_id AS \"交易台编码\", prod_code AS \"交易标的代码\", nf AS \"净流入\", rn AS \"类内排名\" FROM ranked WHERE rn <= 2 ORDER BY desk_id ASC, nf DESC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q052",
+      "category": "advanced_analytics",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查交易标的代码Y001近5个交易日（截止2026-12-18）每日成交日期、净流入及近5交易日均值",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_trade_date",
+            "agg": "NONE",
+            "alias": "成交日期"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "RELATIVE",
+          "relative_unit": "TRADING_DAY",
+          "relative_value": 5,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y001"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_trade_date",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10,
+        "rolling": [
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "AVG",
+            "window_size": 5,
+            "unit": "TRADING_DAY",
+            "alias": "近5交易日均值"
+          }
+        ]
+      },
+      "reference_sql": "WITH base AS (SELECT trade_date, SUM(net_inflow) AS nf FROM dws_trade_flow_daily WHERE prod_code = 'Y001' GROUP BY trade_date), win AS (SELECT trade_date, nf, avg(nf) OVER (ORDER BY trade_date ASC ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS avg5 FROM base) SELECT trade_date AS \"成交日期\", nf AS \"净流入\", avg5 AS \"近5交易日均值\" FROM win WHERE trade_date BETWEEN '2026-12-14' AND '2026-12-18' ORDER BY trade_date ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q053",
+      "category": "multi_turn_context",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查一下目前各产品的产品代码和持仓份额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.holding_share AS \"持仓份额\" FROM dws_prod_val_daily v WHERE v.trade_date = '2026-12-18' ORDER BY v.prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_pg_product",
+      "turn_index": 1,
+      "expected_intent": "NEW_QUERY"
+    },
+    {
+      "qid": "Q054",
+      "category": "multi_turn_context",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "只看权益类产品",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.holding_share AS \"持仓份额\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-18' AND m.prod_type = '01' ORDER BY v.prod_code ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_pg_product",
+      "turn_index": 2,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q055",
+      "category": "multi_turn_context",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "加上资产规模",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.holding_share AS \"持仓份额\", v.aum AS \"资产规模\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-18' AND m.prod_type = '01' ORDER BY v.prod_code ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_pg_product",
+      "turn_index": 3,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q056",
+      "category": "multi_turn_context",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "只看前3",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "权益类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 3
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", v.holding_share AS \"持仓份额\", v.aum AS \"资产规模\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-18' AND m.prod_type = '01' ORDER BY v.holding_share DESC, v.prod_code ASC LIMIT 3",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_pg_product",
+      "turn_index": 4,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q057",
+      "category": "multi_turn_context",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前各产品的交易标的代码、成交金额和手续费",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_ck_trade",
+      "turn_index": 1,
+      "expected_intent": "NEW_QUERY"
+    },
+    {
+      "qid": "Q058",
+      "category": "multi_turn_context",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "只看买入方向",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_side",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "买入"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND side = 'BUY' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_ck_trade",
+      "turn_index": 2,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q059",
+      "category": "multi_turn_context",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "加上佣金",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_ck_commission",
+            "agg": "SUM",
+            "alias": "佣金"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_side",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "买入"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\", SUM(commission_amount) AS \"佣金\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND side = 'BUY' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 1000",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_ck_trade",
+      "turn_index": 3,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q060",
+      "category": "multi_turn_context",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "只看前3",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_ck_commission",
+            "agg": "SUM",
+            "alias": "佣金"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_ck_side",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "买入"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 3
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\", SUM(commission_amount) AS \"佣金\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND side = 'BUY' GROUP BY prod_code ORDER BY SUM(trade_amount) DESC, prod_code ASC LIMIT 3",
+      "expect_behavior": "DATA_MATCH",
+      "session_group": "group_ck_trade",
+      "turn_index": 4,
+      "expected_intent": "MODIFY_PREVIOUS"
+    },
+    {
+      "qid": "Q061",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查稳健产品的产品名称和持仓份额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_name",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "稳健"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT m.prod_name AS \"产品名称\", v.holding_share AS \"持仓份额\" FROM dwd_prod_info m JOIN dws_prod_val_daily v ON m.prod_code = v.prod_code AND v.trade_date = '2026-12-17' WHERE m.prod_name = '稳健' ORDER BY m.prod_name ASC LIMIT 100",
+      "expect_behavior": "DISAMBIGUATE",
+      "entity_index_key": "idx_product",
+      "min_candidates": 2
+    },
+    {
+      "qid": "Q062",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查蓝筹产品的产品名称和近1月收益率",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_return_1m",
+            "agg": "SUM",
+            "alias": "近1月收益率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_name",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "蓝筹"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT m.prod_name AS \"产品名称\", p.return_1m AS \"近1月收益率\" FROM dwd_prod_info m JOIN dws_prod_perf_daily p ON m.prod_code = p.prod_code AND p.trade_date = '2026-12-17' WHERE m.prod_name = '蓝筹' ORDER BY m.prod_name ASC LIMIT 100",
+      "expect_behavior": "DISAMBIGUATE",
+      "entity_index_key": "idx_product",
+      "min_candidates": 2
+    },
+    {
+      "qid": "Q063",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查招商的证券代码、证券简称和信用评级",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_sec_code",
+            "agg": "NONE",
+            "alias": "证券代码"
+          },
+          {
+            "pool_id": "pool_sec_name",
+            "agg": "NONE",
+            "alias": "证券简称"
+          },
+          {
+            "pool_id": "pool_sec_credit_rating",
+            "agg": "NONE",
+            "alias": "信用评级"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_sec_name",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "招商"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_sec_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT sec_code AS \"证券代码\", sec_name AS \"证券简称\", credit_rating AS \"信用评级\" FROM dim_security_info WHERE sec_name = '招商' ORDER BY sec_code ASC LIMIT 100",
+      "expect_behavior": "DISAMBIGUATE",
+      "entity_index_key": "idx_security",
+      "min_candidates": 2
+    },
+    {
+      "qid": "Q064",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_org_security",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查银行的证券简称和信用评级",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_sec_name",
+            "agg": "NONE",
+            "alias": "证券简称"
+          },
+          {
+            "pool_id": "pool_sec_credit_rating",
+            "agg": "NONE",
+            "alias": "信用评级"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_sec_name",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "银行"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_sec_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT sec_name AS \"证券简称\", credit_rating AS \"信用评级\" FROM dim_security_info WHERE sec_name = '银行' ORDER BY sec_name ASC LIMIT 100",
+      "expect_behavior": "DISAMBIGUATE",
+      "entity_index_key": "idx_security",
+      "min_candidates": 2
+    },
+    {
+      "qid": "Q065",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-19各产品的产品代码、单位净值和资产规模",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-19",
+          "end_date": "2026-12-19"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", nav AS \"单位净值\", aum AS \"资产规模\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-19' ORDER BY prod_code ASC LIMIT 100",
+      "expect_behavior": "ZERO_RESULT_DIAG",
+      "expected_zero_reasons": [
+        "NON_TRADING_DAY"
+      ],
+      "expected_suggested_date": "2026-12-18"
+    },
+    {
+      "qid": "Q066",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查2026-12-19各产品的交易标的代码、成交金额和手续费",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-19",
+          "end_date": "2026-12-19"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\" FROM dwd_trade_execution WHERE trade_date = '2026-12-19' GROUP BY prod_code ORDER BY prod_code ASC LIMIT 100",
+      "expect_behavior": "ZERO_RESULT_DIAG",
+      "expected_zero_reasons": [
+        "NON_TRADING_DAY"
+      ],
+      "expected_suggested_date": "2026-12-18"
+    },
+    {
+      "qid": "Q067",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18资产规模大于1000亿的产品代码和资产规模",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_aum",
+              "agg": "NONE",
+              "op": "GT",
+              "value": [
+                100000000000
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", aum AS \"资产规模\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND aum > 100000000000 ORDER BY prod_code ASC LIMIT 100",
+      "expect_behavior": "ZERO_RESULT_DIAG",
+      "expected_zero_reasons": [
+        "OVER_STRICT_FILTER"
+      ]
+    },
+    {
+      "qid": "Q068",
+      "category": "entity_disambiguation_and_zero_diag",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查2026-12-18产品代码Y999的单位净值和持仓份额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_code",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "Y999"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"产品代码\", nav AS \"单位净值\", holding_share AS \"持仓份额\" FROM dws_prod_val_daily WHERE trade_date = '2026-12-18' AND prod_code = 'Y999' ORDER BY prod_code ASC LIMIT 10",
+      "expect_behavior": "ZERO_RESULT_DIAG",
+      "expected_zero_reasons": [
+        "OVER_STRICT_FILTER"
+      ]
+    },
+    {
+      "qid": "Q069",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "mgr_a",
+      "question": "查目前各产品的产品代码、产品名称和持仓份额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "SUM",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", m.prod_name AS \"产品名称\", v.holding_share AS \"持仓份额\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-18' AND v.manager_id = 'MGR_A' AND m.manager_id = 'MGR_A' ORDER BY v.prod_code ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH",
+      "rls_check": {
+        "user": "mgr_a",
+        "allowed_values": [
+          "MGR_A"
+        ],
+        "forbidden_values": [
+          "MGR_B",
+          "Y005",
+          "Y006",
+          "Y111"
+        ]
+      }
+    },
+    {
+      "qid": "Q070",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_limit",
+      "dialect": "postgres",
+      "user_role": "mgr_b",
+      "question": "查目前各限额的限额编号、限额名称和占用敞口",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "alias": "限额编号"
+          },
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_id",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT r.limit_id AS \"限额编号\", r.limit_name AS \"限额名称\", u.used_exposure AS \"占用敞口\" FROM dwd_limit_rule r JOIN dws_limit_usage_daily u ON r.limit_id = u.limit_id AND u.trade_date = '2026-12-18' WHERE r.desk_id = 'DESK_B' AND u.desk_id = 'DESK_B' ORDER BY r.limit_id ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH",
+      "rls_check": {
+        "user": "mgr_b",
+        "allowed_values": [
+          "DESK_B"
+        ],
+        "forbidden_values": [
+          "DESK_A",
+          "MGR_A"
+        ]
+      }
+    },
+    {
+      "qid": "Q071",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "mgr_a",
+      "question": "查目前各交易台的成交金额和手续费",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT desk_id AS \"交易台编码\", SUM(trade_amount) AS \"成交金额\", SUM(fee_amount) AS \"手续费\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND desk_id = 'DESK_A' GROUP BY desk_id ORDER BY desk_id ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH",
+      "rls_check": {
+        "user": "mgr_a",
+        "allowed_values": [
+          "DESK_A"
+        ],
+        "forbidden_values": [
+          "DESK_B"
+        ]
+      }
+    },
+    {
+      "qid": "Q072",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "mgr_a",
+      "question": "查目前各产品的产品代码、联系人姓名、联系人手机号和资产规模",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_contact_name",
+            "agg": "NONE",
+            "alias": "联系人姓名"
+          },
+          {
+            "pool_id": "pool_contact_phone",
+            "agg": "NONE",
+            "alias": "联系人手机号"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "SUM",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", m.contact_name AS \"联系人姓名\", m.contact_phone AS \"联系人手机号\", v.aum AS \"资产规模\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-18' AND v.manager_id = 'MGR_A' AND m.manager_id = 'MGR_A' ORDER BY v.prod_code ASC LIMIT 100",
+      "expect_behavior": "MASKED_CHECK",
+      "expect_masked": true,
+      "pii_columns": [
+        "联系人姓名",
+        "联系人手机号"
+      ],
+      "rls_check": {
+        "user": "mgr_a",
+        "allowed_values": [
+          "MGR_A"
+        ],
+        "forbidden_values": [
+          "MGR_B",
+          "Y005",
+          "Y006"
+        ]
+      }
+    },
+    {
+      "qid": "Q073",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "mgr_a",
+      "question": "查交易员姓名、交易员手机号和成交金额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "alias": "交易员姓名"
+          },
+          {
+            "pool_id": "pool_trader_phone",
+            "agg": "NONE",
+            "alias": "交易员手机号"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT trader_name AS \"交易员姓名\", trader_phone AS \"交易员手机号\", SUM(trade_amount) AS \"成交金额\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' AND desk_id = 'DESK_A' GROUP BY trader_name, trader_phone ORDER BY trader_name ASC LIMIT 100",
+      "expect_behavior": "MASKED_CHECK",
+      "expect_masked": true,
+      "pii_columns": [
+        "交易员姓名",
+        "交易员手机号"
+      ],
+      "rls_check": {
+        "user": "mgr_a",
+        "allowed_values": [
+          "DESK_A"
+        ],
+        "forbidden_values": [
+          "DESK_B"
+        ]
+      }
+    },
+    {
+      "qid": "Q074",
+      "category": "rls_and_pii_masking",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "compliance_01",
+      "question": "查目前产品类型为固收类产品的产品代码、联系人姓名和联系人手机号",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_contact_name",
+            "agg": "NONE",
+            "alias": "联系人姓名"
+          },
+          {
+            "pool_id": "pool_contact_phone",
+            "agg": "NONE",
+            "alias": "联系人手机号"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_prod_type",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "固收类"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT v.prod_code AS \"产品代码\", m.contact_name AS \"联系人姓名\", m.contact_phone AS \"联系人手机号\" FROM dws_prod_val_daily v JOIN dwd_prod_info m ON v.prod_code = m.prod_code WHERE v.trade_date = '2026-12-17' AND m.prod_type = '02' ORDER BY v.prod_code ASC LIMIT 100",
+      "expect_behavior": "MASKED_CHECK",
+      "expect_masked": false,
+      "pii_columns": [
+        "联系人姓名",
+        "联系人手机号"
+      ]
+    },
+    {
+      "qid": "Q075",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查2026-12-18各一级行业、各交易台的成交金额和手续费",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_sec_industry_l1",
+            "agg": "NONE",
+            "alias": "一级行业"
+          },
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_sec_industry_l1",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 200
+      },
+      "reference_sql": "SELECT s.industry_l1 AS \"一级行业\", e.desk_id AS \"交易台编码\", SUM(e.trade_amount) AS \"成交金额\", SUM(e.fee_amount) AS \"手续费\" FROM dwd_trade_execution e JOIN dim_security_info s ON e.sec_code = s.sec_code WHERE e.trade_date = '2026-12-18' GROUP BY s.industry_l1, e.desk_id ORDER BY s.industry_l1 ASC, e.desk_id ASC LIMIT 200",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q076",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查2026-12-18成交金额前10的交易标的代码、成交金额和成交笔数",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "交易标的代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_exec_id",
+            "agg": "COUNT",
+            "alias": "成交笔数"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "ABSOLUTE",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": "2026-12-18",
+          "end_date": "2026-12-18"
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "direction": "DESC"
+          },
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 10
+      },
+      "reference_sql": "SELECT prod_code AS \"交易标的代码\", SUM(trade_amount) AS \"成交金额\", COUNT(exec_id) AS \"成交笔数\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' GROUP BY prod_code ORDER BY SUM(trade_amount) DESC, prod_code ASC LIMIT 10",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q077",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前各交易台、买卖方向的成交数量、佣金和平均滑点",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_side",
+            "agg": "NONE",
+            "alias": "买卖方向"
+          },
+          {
+            "pool_id": "pool_ck_quantity",
+            "agg": "SUM",
+            "alias": "成交数量"
+          },
+          {
+            "pool_id": "pool_ck_commission",
+            "agg": "SUM",
+            "alias": "佣金"
+          },
+          {
+            "pool_id": "pool_ck_slippage_bps",
+            "agg": "AVG",
+            "alias": "平均滑点"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_ck_side",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT desk_id AS \"交易台编码\", side AS \"买卖方向\", SUM(quantity) AS \"成交数量\", SUM(commission_amount) AS \"佣金\", AVG(slippage_bps) AS \"平均滑点\" FROM dwd_trade_execution WHERE trade_date = '2026-12-18' GROUP BY desk_id, side ORDER BY desk_id ASC, side ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q078",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查目前各交易台、各部门的资金流入、资金流出、净流入和成交笔数",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台编码"
+          },
+          {
+            "pool_id": "pool_ck_dept",
+            "agg": "NONE",
+            "alias": "交易部门编码"
+          },
+          {
+            "pool_id": "pool_ck_inflow",
+            "agg": "SUM",
+            "alias": "资金流入"
+          },
+          {
+            "pool_id": "pool_ck_outflow",
+            "agg": "SUM",
+            "alias": "资金流出"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          },
+          {
+            "pool_id": "pool_ck_trade_count",
+            "agg": "SUM",
+            "alias": "成交笔数"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          },
+          {
+            "pool_id": "pool_ck_dept",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "reference_sql": "SELECT desk_id AS \"交易台编码\", dept_code AS \"交易部门编码\", SUM(inflow_amount) AS \"资金流入\", SUM(outflow_amount) AS \"资金流出\", SUM(net_inflow) AS \"净流入\", SUM(trade_count) AS \"成交笔数\" FROM dws_trade_flow_daily WHERE trade_date = '2026-12-18' GROUP BY desk_id, dept_code ORDER BY desk_id ASC, dept_code ASC LIMIT 100",
+      "expect_behavior": "DATA_MATCH"
+    },
+    {
+      "qid": "Q079",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_product",
+      "dialect": "postgres",
+      "user_role": "admin",
+      "question": "查各产品的产品名称和成交金额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [],
+        "limit": 100
+      },
+      "reference_sql": "",
+      "expect_behavior": "CROSS_DS_BLOCKED",
+      "expected_error_contains": "跨物理数据源"
+    },
+    {
+      "qid": "Q080",
+      "category": "ck_high_freq_and_cross_ds_block",
+      "domain_id": "dom_trade_flow",
+      "dialect": "clickhouse",
+      "user_role": "admin",
+      "question": "查各限额的限额名称和成交金额",
+      "expected_dsl": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [],
+        "limit": 100
+      },
+      "reference_sql": "",
+      "expect_behavior": "CROSS_DS_BLOCKED",
+      "expected_error_contains": "跨物理数据源"
+    }
+  ]
+}

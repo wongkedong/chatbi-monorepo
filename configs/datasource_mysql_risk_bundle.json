@@ -1,0 +1,502 @@
+{
+  "bundle_name": "MySQL 信用风险专题（零代码跨库配置包）",
+  "bundle_version": "1.0.0",
+  "required_rls_policies": [
+    "rls_dept"
+  ],
+  "datasource": {
+    "ds_id": "ds_mysql_risk",
+    "ds_name": "MySQL 信用风险模拟库",
+    "dialect": "mysql",
+    "host": "mysql-risk",
+    "port": 3306,
+    "database_name": "risk_db",
+    "username": "risk_ro",
+    "password": "risk_ro_pwd",
+    "extra_params_json": {
+      "charset": "utf8mb4"
+    },
+    "is_default": false,
+    "status": "ACTIVE"
+  },
+  "rls_rules": [
+    {
+      "policy_key": "rls_dept",
+      "policy_name": "部门数据权限隔离",
+      "rule_name": "按部门编码隔离数据",
+      "filter_expr": "dept_code IN (:allowed_values)",
+      "description": "按当前用户 JWT attributes.allowed_dept_codes 过滤 dept_code，缺少属性时 Fail-Closed",
+      "value_type": "STRING",
+      "allow_bypass_roles": [
+        "ADMIN"
+      ],
+      "user_attr_key": "allowed_dept_codes",
+      "status": "ACTIVE",
+      "is_active": true
+    }
+  ],
+  "domain": {
+    "domain_id": "dom_credit_risk",
+    "domain_name": "信用风险域",
+    "entity_name": "发行人",
+    "description": "MySQL 信用风险模拟库：发行人基础信息、外部评级、联系人敏感信息与每日信用风险敞口分析",
+    "prompt_hints": "信用敞口指发行人每日信用风险敞口（credit_exposure）；外部评级为发行人主体评级；联系人姓名、联系人手机号与法定代表人身份证号属于敏感信息，查询结果与解读均按脱敏规则处理；按部门编码（dept_code）隔离数据。",
+    "status": "ACTIVE"
+  },
+  "objects": [
+    {
+      "obj_id": "obj_credit_issuer",
+      "obj_name": "信用风险发行人信息",
+      "obj_desc": "MySQL 发行人基础信息、外部评级与联系人敏感信息，粒度：发行人",
+      "table_name": "dwd_issuer_info",
+      "sql_template": "SELECT issuer_id, issuer_name, ext_rating, dept_code, contact_name, contact_phone, legal_id_card FROM dwd_issuer_info",
+      "grain": "ISSUER",
+      "layer_weight": 5,
+      "latest_biz_date": null,
+      "rls_policy_key": "rls_dept",
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "datasource_id": "ds_mysql_risk"
+    },
+    {
+      "obj_id": "obj_credit_exposure",
+      "obj_name": "信用风险敞口日表",
+      "obj_desc": "MySQL 发行人每日信用风险敞口与风险价值，粒度：发行人×交易日",
+      "table_name": "dws_credit_exposure_daily",
+      "sql_template": "SELECT issuer_id, trade_date, credit_exposure, var_95, dept_code FROM dws_credit_exposure_daily",
+      "grain": "ISSUER_DATE",
+      "layer_weight": 6,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_dept",
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "datasource_id": "ds_mysql_risk"
+    }
+  ],
+  "pools": [
+    {
+      "pool_id": "pool_issuer_name",
+      "pool_name": "发行人名称",
+      "pool_desc": "信用风险发行人中文全称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "发行人",
+        "企业名称",
+        "发债主体名称"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ext_rating",
+      "pool_name": "外部评级",
+      "pool_desc": "发行人外部主体信用评级，如 AAA / AA+ / AA",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "评级",
+        "信用评级",
+        "主体评级"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_contact_name",
+      "pool_name": "联系人姓名",
+      "pool_desc": "发行人联系人姓名（NAME 脱敏，仅 ADMIN/COMPLIANCE_OFFICER 明文可见）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "联系人名字",
+        "联系人名称",
+        "联络人姓名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NAME",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_contact_phone",
+      "pool_name": "联系人手机号",
+      "pool_desc": "发行人联系人手机号（PHONE 脱敏，仅 ADMIN/COMPLIANCE_OFFICER 明文可见）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "手机号",
+        "手机号码",
+        "联系电话",
+        "联系人电话"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "PHONE",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_legal_id_card",
+      "pool_name": "法定代表人身份证号",
+      "pool_desc": "发行人法定代表人身份证号（ID_CARD 脱敏，仅 ADMIN/COMPLIANCE_OFFICER 明文可见）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "身份证号",
+        "身份证号码",
+        "证件号码"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "ID_CARD",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_credit_exposure",
+      "pool_name": "信用敞口",
+      "pool_desc": "发行人每日信用风险敞口金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "信用风险敞口",
+        "风险敞口",
+        "敞口金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_risk_trade_date",
+      "pool_name": "风险交易日",
+      "pool_desc": "信用风险敞口统计交易日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": true,
+      "synonyms": [
+        "交易日",
+        "统计日期",
+        "风险日期",
+        "数据日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_dept_code",
+      "pool_name": "部门",
+      "pool_desc": "信用风险敞口所属部门编码（DEPT_CREDIT / DEPT_MARKET）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "部门",
+        "部门编码",
+        "业务部门",
+        "部门名称"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_credit_risk",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    }
+  ],
+  "mappings": [
+    {
+      "pool_id": "pool_issuer_name",
+      "obj_id": "obj_credit_issuer",
+      "field_name": "issuer_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ext_rating",
+      "obj_id": "obj_credit_issuer",
+      "field_name": "ext_rating",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_contact_name",
+      "obj_id": "obj_credit_issuer",
+      "field_name": "contact_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_contact_phone",
+      "obj_id": "obj_credit_issuer",
+      "field_name": "contact_phone",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_legal_id_card",
+      "obj_id": "obj_credit_issuer",
+      "field_name": "legal_id_card",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_credit_exposure",
+      "obj_id": "obj_credit_exposure",
+      "field_name": "credit_exposure",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_risk_trade_date",
+      "obj_id": "obj_credit_exposure",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_dept_code",
+      "obj_id": "obj_credit_exposure",
+      "field_name": "dept_code",
+      "is_primary": true
+    }
+  ],
+  "edges": [
+    {
+      "left_obj_id": "obj_credit_issuer",
+      "right_obj_id": "obj_credit_exposure",
+      "cardinality": "1:N",
+      "description": "信用风险发行人与每日信用敞口按发行人编号关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "issuer_id",
+          "right_field": "issuer_id"
+        }
+      ]
+    }
+  ],
+  "few_shots": [
+    {
+      "shot_id": "shot_credit_exposure_top3",
+      "domain_id": "dom_credit_risk",
+      "question": "查信用风险敞口前3的发行人名称、外部评级、联系人手机号和信用敞口",
+      "dsl_json": {
+        "status": "READY",
+        "clarification_msg": null,
+        "select": [
+          {
+            "pool_id": "pool_issuer_name",
+            "agg": "NONE",
+            "alias": "发行人名称"
+          },
+          {
+            "pool_id": "pool_ext_rating",
+            "agg": "NONE",
+            "alias": "外部评级"
+          },
+          {
+            "pool_id": "pool_contact_phone",
+            "agg": "NONE",
+            "alias": "联系人手机号"
+          },
+          {
+            "pool_id": "pool_credit_exposure",
+            "agg": "SUM",
+            "alias": "信用敞口"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_risk_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_credit_exposure",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 3
+      },
+      "note": "MySQL 信用风险敞口 Top3（含手机号脱敏列）",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_credit_dept_isolation",
+      "domain_id": "dom_credit_risk",
+      "question": "查信用风险发行人的发行人名称、外部评级和信用敞口",
+      "dsl_json": {
+        "status": "READY",
+        "clarification_msg": null,
+        "select": [
+          {
+            "pool_id": "pool_issuer_name",
+            "agg": "NONE",
+            "alias": "发行人名称"
+          },
+          {
+            "pool_id": "pool_ext_rating",
+            "agg": "NONE",
+            "alias": "外部评级"
+          },
+          {
+            "pool_id": "pool_credit_exposure",
+            "agg": "SUM",
+            "alias": "信用敞口"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_risk_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_issuer_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "按 dept_code 进行部门 RLS 隔离的发行人清单",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_credit_pii_masking",
+      "domain_id": "dom_credit_risk",
+      "question": "查信用风险发行人的发行人名称、联系人姓名、联系人手机号和法定代表人身份证号",
+      "dsl_json": {
+        "status": "READY",
+        "clarification_msg": null,
+        "select": [
+          {
+            "pool_id": "pool_issuer_name",
+            "agg": "NONE",
+            "alias": "发行人名称"
+          },
+          {
+            "pool_id": "pool_contact_name",
+            "agg": "NONE",
+            "alias": "联系人姓名"
+          },
+          {
+            "pool_id": "pool_contact_phone",
+            "agg": "NONE",
+            "alias": "联系人手机号"
+          },
+          {
+            "pool_id": "pool_legal_id_card",
+            "agg": "NONE",
+            "alias": "法定代表人身份证号"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_risk_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_issuer_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "敏感列 PHONE/ID_CARD/NAME 脱敏前置验证样例",
+      "status": "ACTIVE"
+    }
+  ]
+}

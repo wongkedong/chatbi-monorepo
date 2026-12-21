@@ -1,0 +1,49 @@
+### LLaMA-Factory SFT / LoRA 微调配置（适配 27B / 32B 基座，消费 ChatBI 导出的 OpenAI JSONL）
+# 使用前将 model_name_or_path 替换为实际本地基座权重路径，并将导出的 JSONL 放到 dataset_dir。
+# 导出命令（仅 ADMIN）：
+#   curl -H "Authorization: Bearer $TOKEN" \
+#     "http://localhost:8080/api/v1/modelops/golden/export-jsonl?split=TRAIN&fmt=openai&prompt_mode=COMPACT_LORA" \
+#     -o data/chatbi_golden_train/openai_train.jsonl
+
+model_name_or_path: /models/Qwen3-27B-Instruct
+trust_remote_code: true
+
+stage: sft
+do_train: true
+finetuning_type: lora
+
+# 27B/32B LoRA 秩与缩放参数
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: all
+
+# ChatBI 导出的 OpenAI ChatML JSONL（messages: system/user/assistant）
+dataset_dir: data/chatbi_golden_train
+dataset: openai_train.jsonl
+formatting: openai
+cutoff_len: 4096
+max_samples: 100000
+overwrite_cache: true
+preprocessing_num_workers: 8
+
+# 训练超参（bf16，适合 27B/32B 80GB 单卡或 FSDP 多卡）
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-4
+num_train_epochs: 3.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+max_grad_norm: 1.0
+flash_attn: auto
+bf16: true
+gradient_checkpointing: true
+
+logging_steps: 5
+save_steps: 50
+save_total_limit: 2
+plot_loss: true
+overwrite_output_dir: true
+output_dir: saves/chatbi-lora-27b
+
+report_to: none

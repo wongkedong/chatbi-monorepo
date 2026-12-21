@@ -1,0 +1,4925 @@
+{
+  "bundle_name": "Phase 4 万级离线数据集全量元数据配置包（零代码扩域）",
+  "bundle_version": "1.0.0",
+  "seed": 20261220,
+  "required_rls_policies": [
+    "rls_manager",
+    "rls_desk",
+    "rls_dept"
+  ],
+  "datasources": [
+    {
+      "ds_id": "ds_default_pg",
+      "ds_name": "默认数据仓库 PostgreSQL",
+      "dialect": "postgres",
+      "host": "postgres",
+      "port": 5432,
+      "database_name": "chatbi_warehouse",
+      "username": "wh_readonly",
+      "password": "wh_readonly_pwd",
+      "extra_params_json": {},
+      "is_default": true,
+      "status": "ACTIVE"
+    },
+    {
+      "ds_id": "ds_ck_trade",
+      "ds_name": "ClickHouse 高频交易流水模拟库",
+      "dialect": "clickhouse",
+      "host": "clickhouse-trade",
+      "port": 8123,
+      "database_name": "trade_ck",
+      "username": "ck_ro",
+      "password": "ck_ro_pass",
+      "extra_params_json": {},
+      "is_default": false,
+      "status": "ACTIVE"
+    }
+  ],
+  "rls_rules": [
+    {
+      "policy_key": "rls_manager",
+      "policy_name": "基金经理数据权限隔离",
+      "rule_name": "按基金经理编码隔离产品域数据",
+      "filter_expr": "manager_id IN (:allowed_values)",
+      "description": "按 JWT attributes.allowed_manager_ids 过滤 manager_id，缺失属性 Fail-Closed；ADMIN/COMPLIANCE_OFFICER 放行",
+      "value_type": "STRING",
+      "allow_bypass_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ],
+      "user_attr_key": "allowed_manager_ids",
+      "status": "ACTIVE",
+      "is_active": true
+    },
+    {
+      "policy_key": "rls_desk",
+      "policy_name": "交易台数据权限隔离",
+      "rule_name": "按交易台编码隔离限额与交易数据",
+      "filter_expr": "desk_id IN (:allowed_values)",
+      "description": "按 JWT attributes.allowed_desk_ids 过滤 desk_id，缺失属性 Fail-Closed；ADMIN/COMPLIANCE_OFFICER 放行",
+      "value_type": "STRING",
+      "allow_bypass_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ],
+      "user_attr_key": "allowed_desk_ids",
+      "status": "ACTIVE",
+      "is_active": true
+    },
+    {
+      "policy_key": "rls_dept",
+      "policy_name": "部门数据权限隔离",
+      "rule_name": "按部门编码隔离组织数据",
+      "filter_expr": "dept_code IN (:allowed_values)",
+      "description": "按 JWT attributes.allowed_dept_codes 过滤 dept_code，缺失属性 Fail-Closed；仅 ADMIN 放行",
+      "value_type": "STRING",
+      "allow_bypass_roles": [
+        "ADMIN"
+      ],
+      "user_attr_key": "allowed_dept_codes",
+      "status": "ACTIVE",
+      "is_active": true
+    }
+  ],
+  "domains": [
+    {
+      "domain_id": "dom_product",
+      "domain_name": "资管产品与业绩",
+      "entity_name": "产品",
+      "description": "资管产品主数据、每日估值、每日业绩与申赎流水分析",
+      "prompt_hints": "产品代码形如 Y001~Y120；单位净值、累计净值、持仓份额、资产规模为时点半可加指标，默认取区间期末时点值；资产规模=单位净值×持仓份额；权益仓位、现金占比、杠杆率为比例指标；申赎流水与估值表为 N:M 关系，聚合前需先按产品+交易日预聚合防膨胀；产品名称过滤需先经实体对齐消歧；contact_name/contact_phone 为敏感字段需脱敏。",
+      "status": "ACTIVE"
+    },
+    {
+      "domain_id": "dom_limit",
+      "domain_name": "合规限额监控",
+      "entity_name": "限额规则",
+      "description": "合规限额规则与每日占用敞口监控，覆盖正常/预警/超限三态",
+      "prompt_hints": "限额使用率=占用敞口/限额上限*100，>=80% 预警，>=100% 超限；limit_cap=0 的规则使用率返回 NULL 而非报错；限额上限与占用敞口跨限额规则表与每日占用表按 limit_id 关联，需按交易台 desk_id 隔离；owner_name/owner_phone 为敏感字段需脱敏。",
+      "status": "ACTIVE"
+    },
+    {
+      "domain_id": "dom_trade_flow",
+      "domain_name": "高频交易与资金流",
+      "entity_name": "交易台桌",
+      "description": "ClickHouse 高频交易逐笔成交明细与每日资金流汇总分析",
+      "prompt_hints": "成交金额指逐笔成交金额合计（trade_amount）；手续费率=手续费/成交金额*10000（bps，衍生公式）；逐笔成交与每日资金流汇总为 N:M 关系，聚合前需先按产品+交易日+交易台+部门预聚合；净流入=买入金额-卖出金额；按交易台 desk_id 隔离；交易员姓名/手机号/邮箱为敏感字段需脱敏；2026-11-18 部分产品无成交，同比环比缺失基期返回 NULL。",
+      "status": "ACTIVE"
+    },
+    {
+      "domain_id": "dom_org_security",
+      "domain_name": "组织与证券标的",
+      "entity_name": "证券标的",
+      "description": "组织层级权限源、交易日历、证券信息维表与交易员经纪商维表",
+      "prompt_hints": "组织层级覆盖 3 部门/6 交易台/60 基金经理，按部门 dept_code 行级隔离；证券简称存在相似名称需实体对齐消歧；证券信息包含资产大类、一二级行业、交易所、信用评级与发行人；交易员归属交易台与经纪商，trader_name/trader_phone/trader_email 为敏感字段需脱敏。",
+      "status": "ACTIVE"
+    }
+  ],
+  "objects": [
+    {
+      "obj_id": "obj_prod_master",
+      "obj_name": "产品主数据",
+      "obj_desc": "资管产品基础信息（120 产品，含产品类型、风险等级、投资风格、费率与联系人 PII），粒度：产品",
+      "table_name": "dwd_prod_info",
+      "sql_template": "SELECT * FROM dwd_prod_info",
+      "grain": "PRODUCT",
+      "layer_weight": 1,
+      "latest_biz_date": null,
+      "rls_policy_key": "rls_manager",
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_prod_valuation",
+      "obj_name": "产品每日估值",
+      "obj_desc": "产品每日估值、累计净值、持仓份额、资产规模与仓位比例，粒度：产品×交易日（120 产品 × 120 交易日）",
+      "table_name": "dws_prod_val_daily",
+      "sql_template": "SELECT * FROM dws_prod_val_daily",
+      "grain": "PRODUCT_DATE",
+      "layer_weight": 2,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_manager",
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_prod_perf",
+      "obj_name": "产品每日业绩",
+      "obj_desc": "产品每日收益率、波动率、最大回撤、夏普比率与超额收益，粒度：产品×交易日（水位滞后 1 个交易日至 2026-12-17）",
+      "table_name": "dws_prod_perf_daily",
+      "sql_template": "SELECT * FROM dws_prod_perf_daily",
+      "grain": "PRODUCT_DATE",
+      "layer_weight": 3,
+      "latest_biz_date": "2026-12-17",
+      "rls_policy_key": "rls_manager",
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_prod_flow_detail",
+      "obj_name": "产品申赎流水明细",
+      "obj_desc": "产品每日申购/赎回/分红流水明细，粒度：流水（同产品同日 1~3 笔，与估值表构成 N:M）",
+      "table_name": "dwd_prod_flow_detail",
+      "sql_template": "SELECT * FROM dwd_prod_flow_detail",
+      "grain": "FLOW_DETAIL",
+      "layer_weight": 4,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_manager",
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_org_hierarchy",
+      "obj_name": "组织层级",
+      "obj_desc": "3 部门 × 6 交易台 × 60 基金经理的多级组织与权限源，粒度：基金经理",
+      "table_name": "dwd_org_hierarchy",
+      "sql_template": "SELECT * FROM dwd_org_hierarchy",
+      "grain": "MANAGER",
+      "layer_weight": 1,
+      "latest_biz_date": null,
+      "rls_policy_key": "rls_dept",
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_trade_calendar",
+      "obj_name": "共享交易日历",
+      "obj_desc": "2024-01-01 至 2026-12-31 交易日历（约 730 交易日），粒度：自然日",
+      "table_name": "dim_trade_calendar",
+      "sql_template": "SELECT * FROM dim_trade_calendar",
+      "grain": "DATE",
+      "layer_weight": 0,
+      "latest_biz_date": "2026-12-31",
+      "rls_policy_key": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_limit_rule",
+      "obj_name": "合规限额规则",
+      "obj_desc": "合规限额规则（80 条，含正常/预警/超限参数与 limit_cap=0 边界），粒度：限额规则",
+      "table_name": "dwd_limit_rule",
+      "sql_template": "SELECT * FROM dwd_limit_rule",
+      "grain": "LIMIT_RULE",
+      "layer_weight": 5,
+      "latest_biz_date": null,
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_limit_usage",
+      "obj_name": "合规限额每日占用",
+      "obj_desc": "合规限额每日占用敞口（80 限额 × 150 交易日），粒度：限额×交易日",
+      "table_name": "dws_limit_usage_daily",
+      "sql_template": "SELECT * FROM dws_limit_usage_daily",
+      "grain": "LIMIT_DATE",
+      "layer_weight": 6,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "datasource_id": "ds_default_pg"
+    },
+    {
+      "obj_id": "obj_security_info",
+      "obj_name": "证券信息维表",
+      "obj_desc": "证券代码、简称、资产大类、一二三级行业、交易所、信用评级与发行人，粒度：证券（200 条）",
+      "table_name": "dim_security_info",
+      "sql_template": "SELECT * FROM dim_security_info",
+      "grain": "SECURITY",
+      "layer_weight": 1,
+      "latest_biz_date": null,
+      "rls_policy_key": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "datasource_id": "ds_ck_trade"
+    },
+    {
+      "obj_id": "obj_trader_broker",
+      "obj_name": "交易员与经纪商维表",
+      "obj_desc": "交易员姓名、手机号、邮箱（PII）、交易台、部门与经纪商信息，粒度：交易员（40 条）",
+      "table_name": "dim_trader_broker",
+      "sql_template": "SELECT * FROM dim_trader_broker",
+      "grain": "TRADER",
+      "layer_weight": 1,
+      "latest_biz_date": null,
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "datasource_id": "ds_ck_trade"
+    },
+    {
+      "obj_id": "obj_trade_execution",
+      "obj_name": "高频交易逐笔成交明细",
+      "obj_desc": "ClickHouse 逐笔成交明细（40,000 笔，前 10 核心产品占 50%），粒度为逐笔成交",
+      "table_name": "dwd_trade_execution",
+      "sql_template": "SELECT * FROM dwd_trade_execution",
+      "grain": "EXEC",
+      "layer_weight": 5,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "datasource_id": "ds_ck_trade"
+    },
+    {
+      "obj_id": "obj_trade_flow_daily",
+      "obj_name": "每日资金流水汇总",
+      "obj_desc": "交易台桌每日买入/卖出/净流入汇总（12,000 行，严格由逐笔成交派生），粒度：产品×交易日×台桌×部门",
+      "table_name": "dws_trade_flow_daily",
+      "sql_template": "SELECT * FROM dws_trade_flow_daily",
+      "grain": "DESK_PROD_DATE",
+      "layer_weight": 6,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "datasource_id": "ds_ck_trade"
+    }
+  ],
+  "pools": [
+    {
+      "pool_id": "pool_prod_code",
+      "pool_name": "产品代码",
+      "pool_desc": "产品唯一代码标识，如 Y001",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品编码",
+        "产品编号",
+        "基金代码"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_prod_name",
+      "pool_name": "产品名称",
+      "pool_desc": "产品的中文名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品名",
+        "基金名称"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": "idx_product",
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_holding_share",
+      "pool_name": "持仓份额",
+      "pool_desc": "产品持有份额数量（份）",
+      "data_type": "NUMBER",
+      "unit": "份",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "持有份额",
+        "持仓量",
+        "头寸"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "SEMI_ADDITIVE_LAST",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_prod_type",
+      "pool_name": "产品类型",
+      "pool_desc": "产品分类：权益类/固收类/混合类",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品类别",
+        "产品分类"
+      ],
+      "enum_values": {
+        "权益类": "01",
+        "固收类": "02",
+        "混合类": "03"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trade_date",
+      "pool_name": "交易日期",
+      "pool_desc": "估值与业绩数据的交易日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": true,
+      "synonyms": [
+        "估值日期",
+        "估值日"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_risk_level",
+      "pool_name": "风险等级",
+      "pool_desc": "产品风险评级：R2/R3/R4",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "风险级别",
+        "风险等级"
+      ],
+      "enum_values": {
+        "R2": "R2",
+        "R3": "R3",
+        "R4": "R4"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_manager_name",
+      "pool_name": "基金经理",
+      "pool_desc": "产品所属基金经理姓名",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品管理人",
+        "基金管理人",
+        "基金经理"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_nav",
+      "pool_name": "单位净值",
+      "pool_desc": "产品单位净值（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "NAV",
+        "单位净值"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "SEMI_ADDITIVE_LAST",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_aum",
+      "pool_name": "资产规模",
+      "pool_desc": "产品资产管理规模（元）= 单位净值 × 持仓份额",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "资产管理规模",
+        "AUM",
+        "总资产"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "SEMI_ADDITIVE_LAST",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_return_1m",
+      "pool_name": "近1月收益率",
+      "pool_desc": "产品近一个月收益率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "近一月收益",
+        "近一个月收益率",
+        "月收益率",
+        "1月收益"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_return_ytd",
+      "pool_name": "今年以来收益率",
+      "pool_desc": "产品年初至今累计收益率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "年初至今收益率",
+        "YTD收益率",
+        "年内收益",
+        "今年以来收益"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_max_drawdown",
+      "pool_name": "最大回撤",
+      "pool_desc": "产品区间最大回撤（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "回撤",
+        "最大回撤率",
+        "最大回撤幅度"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_calc_nav",
+      "pool_name": "推算单位净值",
+      "pool_desc": "由资产规模与持仓份额推导的单位净值（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "推算净值",
+        "净值推算"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_aum}) / NULLIF(SUM(${pool_holding_share}), 0), 4)",
+      "formula_deps": [
+        "pool_aum",
+        "pool_holding_share"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_accumulated_nav",
+      "pool_name": "累计净值",
+      "pool_desc": "产品累计单位净值（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "累计单位净值",
+        "累计净值"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "SEMI_ADDITIVE_LAST",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_leverage_ratio",
+      "pool_name": "杠杆率",
+      "pool_desc": "产品杠杆率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "杠杆比例",
+        "杠杆水平",
+        "杠杆倍数"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_cash_ratio",
+      "pool_name": "现金比例",
+      "pool_desc": "产品现金及等价物占比（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "现金仓位",
+        "货币占比"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_equity_position_ratio",
+      "pool_name": "权益仓位",
+      "pool_desc": "产品权益类资产仓位比例（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "股票仓位",
+        "权益比例",
+        "权益占比"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sharpe_ratio",
+      "pool_name": "夏普比率",
+      "pool_desc": "产品风险调整后收益指标夏普比率",
+      "data_type": "NUMBER",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "夏普",
+        "Sharpe比率",
+        "夏普指数"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_annualized_volatility",
+      "pool_name": "年化波动率",
+      "pool_desc": "产品收益率年化波动率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "波动率",
+        "风险波动",
+        "年化标准差"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_benchmark_return",
+      "pool_name": "业绩比较基准收益率",
+      "pool_desc": "产品业绩比较基准收益率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "基准收益率",
+        "基准收益",
+        "比较基准收益率"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_excess_return",
+      "pool_name": "超额收益",
+      "pool_desc": "产品近1月收益率减业绩基准收益率的超额收益（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "超额收益率",
+        "相对收益",
+        "阿尔法收益"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_prod_status",
+      "pool_name": "产品状态",
+      "pool_desc": "产品运作状态，如 ACTIVE",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "运作状态",
+        "产品运作状态",
+        "存续状态"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_invest_style",
+      "pool_name": "投资风格",
+      "pool_desc": "产品投资风格分类，如权益投资/固定收益/混合配置/量化投资",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "风格",
+        "投资类型",
+        "策略风格"
+      ],
+      "enum_values": {
+        "权益投资": "权益投资",
+        "固定收益": "固定收益",
+        "混合配置": "混合配置",
+        "量化投资": "量化投资",
+        "指数投资": "指数投资"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_benchmark",
+      "pool_name": "业绩比较基准",
+      "pool_desc": "产品合同约定的业绩比较基准",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "比较基准",
+        "基准",
+        "业绩基准"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_prod_currency",
+      "pool_name": "产品币种",
+      "pool_desc": "产品计价币种",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "币种",
+        "计价币种",
+        "货币单位"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_management_fee_rate",
+      "pool_name": "管理费率",
+      "pool_desc": "产品年管理费率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "管理费",
+        "管理费率",
+        "基金管理费"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_custodian_fee_rate",
+      "pool_name": "托管费率",
+      "pool_desc": "产品年托管费率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "托管费",
+        "托管费率"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_min_purchase_amount",
+      "pool_name": "最低申购金额",
+      "pool_desc": "产品首次/追加最低申购金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "起购金额",
+        "最低购买金额",
+        "申购起点"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_nav_frequency",
+      "pool_name": "净值披露频率",
+      "pool_desc": "产品净值披露频率，如 DAILY",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "披露频率",
+        "净值频率"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_fund_size_limit",
+      "pool_name": "规模上限",
+      "pool_desc": "产品规模上限（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品规模上限",
+        "规模限制",
+        "募集上限"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_setup_date",
+      "pool_name": "成立日期",
+      "pool_desc": "产品合同成立日期",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "成立日",
+        "产品成立日期",
+        "设立日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_contact_name",
+      "pool_name": "联系人姓名",
+      "pool_desc": "产品主数据联系人姓名（PII，NAME 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品联系人",
+        "对接人"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NAME",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_contact_phone",
+      "pool_name": "联系人手机号",
+      "pool_desc": "产品主数据联系人手机号（PII，PHONE 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "联系人手机号",
+        "联系人电话",
+        "产品联系电话"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "PHONE",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_flow_id",
+      "pool_name": "流水编号",
+      "pool_desc": "申赎流水唯一编号，如 FL000001",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流水ID",
+        "申赎流水号",
+        "流水号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_flow_type",
+      "pool_name": "申赎类型",
+      "pool_desc": "申赎流水类型：申购/赎回/分红",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流水类型",
+        "申赎方向",
+        "业务类型",
+        "申购",
+        "赎回",
+        "分红"
+      ],
+      "enum_values": {
+        "申购": "SUBSCRIBE",
+        "赎回": "REDEEM",
+        "分红": "DIVIDEND"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_flow_amount",
+      "pool_name": "申赎金额",
+      "pool_desc": "单笔申赎或分红金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流水金额",
+        "申赎发生额",
+        "申赎额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_flow_channel",
+      "pool_name": "申赎渠道",
+      "pool_desc": "申赎办理渠道，如直销中心/银行代销/券商代销/第三方平台",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "销售渠道",
+        "代销渠道",
+        "申赎通道",
+        "银行代销",
+        "券商代销",
+        "第三方平台"
+      ],
+      "enum_values": {
+        "直销中心": "直销中心",
+        "银行代销": "银行代销",
+        "券商代销": "券商代销",
+        "第三方平台": "第三方平台"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_flow_confirm_share",
+      "pool_name": "确认份额",
+      "pool_desc": "申赎确认份额（份）",
+      "data_type": "NUMBER",
+      "unit": "份",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "确认份额数",
+        "成交份额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_flow_date",
+      "pool_name": "申赎日期",
+      "pool_desc": "申赎流水发生的交易日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流水日期",
+        "申赎交易日",
+        "申赎发生日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_id",
+      "pool_name": "限额编号",
+      "pool_desc": "合规限额规则唯一编号，如 LIM001",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额编码",
+        "限额ID",
+        "限额编号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_name",
+      "pool_name": "限额名称",
+      "pool_desc": "合规限额规则名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额名",
+        "限额标题",
+        "限额规则名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": "idx_limit_rule",
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_portfolio_id",
+      "pool_name": "组合标的",
+      "pool_desc": "限额规则对应的产品代码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "组合产品",
+        "关联产品"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_desk",
+      "pool_name": "限额交易台",
+      "pool_desc": "限额规则归属交易台编号，如 DESK_A",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额交易台",
+        "所属交易台",
+        "限额台桌"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_dept",
+      "pool_name": "限额部门",
+      "pool_desc": "限额规则归属部门编码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额部门",
+        "所属部门",
+        "限额所属部门"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_manager",
+      "pool_name": "限额产品经理",
+      "pool_desc": "限额规则对应产品的基金经理编码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额经理",
+        "产品经理"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_type",
+      "pool_name": "限额类型",
+      "pool_desc": "合规限额类别，如集中度限额/单一产品限额/敞口限额",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额类别",
+        "限额分类",
+        "限额品种"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_cap",
+      "pool_name": "限额上限",
+      "pool_desc": "合规限额上限金额（元），可能为 0",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "限额上限金额",
+        "限额额度",
+        "限额上限值"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_warn_ratio",
+      "pool_name": "预警比例",
+      "pool_desc": "限额预警阈值比例，默认 0.80",
+      "data_type": "NUMBER",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "预警阈值",
+        "预警线",
+        "预警比例值"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_effective_date",
+      "pool_name": "生效日期",
+      "pool_desc": "限额规则生效日期",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "规则生效日",
+        "生效日",
+        "限额生效日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_rule_status",
+      "pool_name": "规则状态",
+      "pool_desc": "限额规则启用状态，如 ACTIVE",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "规则启用状态",
+        "限额状态"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_used_exposure",
+      "pool_name": "占用敞口",
+      "pool_desc": "限额每日已占用敞口金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "占用敞口金额",
+        "已用敞口",
+        "敞口占用"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_usage_date",
+      "pool_name": "统计日期",
+      "pool_desc": "限额占用敞口的统计交易日（150 个交易日）",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": true,
+      "synonyms": [
+        "统计日期",
+        "统计日",
+        "限额统计日"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_owner_name",
+      "pool_name": "负责人姓名",
+      "pool_desc": "限额规则负责人姓名（PII，NAME 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "规则负责人",
+        "负责人姓名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NAME",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_owner_phone",
+      "pool_name": "负责人手机号",
+      "pool_desc": "限额规则负责人手机号（PII，PHONE 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "负责人手机号",
+        "负责人电话"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "PHONE",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_org_manager_id",
+      "pool_name": "基金经理编号",
+      "pool_desc": "组织层级中的基金经理编码，如 MGR_A",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "经理编码",
+        "基金经理ID",
+        "manager_id"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_manager_name",
+      "pool_name": "组织基金经理姓名",
+      "pool_desc": "组织层级中的基金经理姓名",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "基金经理姓名",
+        "组织基金经理",
+        "管理人姓名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_dept_code",
+      "pool_name": "部门编码",
+      "pool_desc": "组织层级部门编码，如 DEPT_CREDIT",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "dept_code",
+        "部门编号",
+        "部门ID"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_dept_name",
+      "pool_name": "部门名称",
+      "pool_desc": "组织层级部门名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "部门名",
+        "所属部门名称",
+        "部门全称"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_desk_id",
+      "pool_name": "组织交易台编码",
+      "pool_desc": "组织层级交易台编码，如 DESK_A",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "desk_id",
+        "组织台桌编码",
+        "组织交易台代号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_desk_name",
+      "pool_name": "交易台名称",
+      "pool_desc": "组织层级交易台名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易台全称",
+        "组织交易台名称"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_role_code",
+      "pool_name": "岗位编码",
+      "pool_desc": "组织层级岗位编码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "角色编码",
+        "岗位代码"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_role_name",
+      "pool_name": "岗位名称",
+      "pool_desc": "组织层级岗位名称，如基金经理",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "角色名称",
+        "岗位",
+        "职务"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_path",
+      "pool_name": "组织路径",
+      "pool_desc": "组织层级路径 DEPT/DESK/MANAGER",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "组织全路径",
+        "层级路径"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_email",
+      "pool_name": "组织邮箱",
+      "pool_desc": "基金经理工作邮箱",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "工作邮箱",
+        "经理电子邮箱"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_hire_date",
+      "pool_name": "组织入职日期",
+      "pool_desc": "基金经理入职日期",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "入职日",
+        "入职时间"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_org_status",
+      "pool_name": "组织状态",
+      "pool_desc": "组织成员在职状态，如 ACTIVE",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "在职状态",
+        "人员状态"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_cal_date",
+      "pool_name": "日历日期",
+      "pool_desc": "共享交易日历自然日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "日历日",
+        "日期",
+        "calendar_date"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_is_trading_day",
+      "pool_name": "是否交易日",
+      "pool_desc": "是否交易日（True/False）",
+      "data_type": "BOOLEAN",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易日标记",
+        "是否开市",
+        "trading_day"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_code",
+      "pool_name": "证券代码",
+      "pool_desc": "证券唯一代码，如 600519.SH / 240001.IB",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "证券编码",
+        "sec_code",
+        "证券代号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_name",
+      "pool_name": "证券简称",
+      "pool_desc": "证券简称，如 贵州茅台 / 招商银行",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "证券名称",
+        "标的简称",
+        "证券简称名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": "idx_security",
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_asset_class",
+      "pool_name": "资产大类",
+      "pool_desc": "证券资产大类：股票/债券/基金/同业存单",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "资产类别",
+        "资产类型",
+        "品种大类"
+      ],
+      "enum_values": {
+        "股票": "股票",
+        "债券": "债券",
+        "基金": "基金",
+        "同业存单": "同业存单"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_industry_l1",
+      "pool_name": "一级行业",
+      "pool_desc": "证券一级行业分类",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "行业一级",
+        "一级分类",
+        "行业板块"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_industry_l2",
+      "pool_name": "二级行业",
+      "pool_desc": "证券二级行业分类",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "行业二级",
+        "二级分类",
+        "细分行业"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_exchange",
+      "pool_name": "交易所",
+      "pool_desc": "证券上市/交易场所：SH/SZ/IB",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易场所",
+        "上市交易所"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_credit_rating",
+      "pool_name": "信用评级",
+      "pool_desc": "证券信用评级，如 AAA/AA+/AA/UNRATED",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "信用等级",
+        "债项评级",
+        "证券评级"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_issuer",
+      "pool_name": "发行人",
+      "pool_desc": "证券发行主体名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "发行主体",
+        "发行人名称",
+        "发行机构"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_listing_date",
+      "pool_name": "上市日期",
+      "pool_desc": "证券上市日期",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "上市日",
+        "发行日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_par_value",
+      "pool_name": "面值",
+      "pool_desc": "证券面值（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "票面价值",
+        "面额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_currency",
+      "pool_name": "证券币种",
+      "pool_desc": "证券计价币种",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "证券币种",
+        "交易币种"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_coupon_rate",
+      "pool_name": "票面利率",
+      "pool_desc": "债券/同业存单票面利率（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "票息",
+        "票面利率",
+        "息票率"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_sec_status",
+      "pool_name": "证券状态",
+      "pool_desc": "证券状态，如 ACTIVE",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "标的启用状态",
+        "证券启用状态"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_id",
+      "pool_name": "交易员编号",
+      "pool_desc": "交易员唯一编号，如 TRD001",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员ID",
+        "经纪人编号",
+        "席位编号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_name",
+      "pool_name": "交易员姓名",
+      "pool_desc": "交易员姓名（PII，NAME 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "席位交易员",
+        "交易人",
+        "交易员姓名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NAME",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_trader_phone",
+      "pool_name": "交易员手机号",
+      "pool_desc": "交易员手机号（PII，PHONE 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员电话",
+        "交易员手机号",
+        "交易员联系电话"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "PHONE",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_trader_email",
+      "pool_name": "交易员邮箱",
+      "pool_desc": "交易员邮箱（PII，EMAIL 脱敏）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员邮件",
+        "交易员电子邮箱"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "EMAIL",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_broker_code",
+      "pool_name": "经纪商编码",
+      "pool_desc": "经纪商唯一编码，如 BRK01",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "券商编码",
+        "经纪商代码",
+        "broker_code"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_broker_name",
+      "pool_name": "经纪商名称",
+      "pool_desc": "经纪商/券商名称",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "券商名称",
+        "经纪商",
+        "券商"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_role",
+      "pool_name": "交易员角色",
+      "pool_desc": "交易员岗位角色，如交易员/高级交易员/交易主管",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员岗位",
+        "交易员职务"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_license",
+      "pool_name": "从业资格编号",
+      "pool_desc": "交易员从业资格证书编号",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "执业编号",
+        "资格证号",
+        "从业编号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_hire_date",
+      "pool_name": "交易员入职日期",
+      "pool_desc": "交易员入职日期",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员入职日",
+        "交易员入职时间",
+        "雇佣日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_status",
+      "pool_name": "交易员状态",
+      "pool_desc": "交易员在职状态，如 ACTIVE",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "在职状态",
+        "交易员启用状态"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_org_security",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "pool_name": "成交日期",
+      "pool_desc": "ClickHouse 逐笔成交与资金流水交易日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": true,
+      "synonyms": [
+        "成交日期",
+        "成交流水日期",
+        "成交日"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_prod_code",
+      "pool_name": "交易标的代码",
+      "pool_desc": "ClickHouse 交易标的产品代码（复用 PG 产品编码 Y001~Y120）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易标的编码",
+        "交易标的编号",
+        "交易标的"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_sec_code",
+      "pool_name": "成交证券代码",
+      "pool_desc": "逐笔成交对应的证券代码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "成交证券代码",
+        "成交标的代码",
+        "成交标的"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_side",
+      "pool_name": "买卖方向",
+      "pool_desc": "成交方向：买入 BUY / 卖出 SELL",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "买卖方向",
+        "交易方向"
+      ],
+      "enum_values": {
+        "买入": "BUY",
+        "卖出": "SELL"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_quantity",
+      "pool_name": "成交数量",
+      "pool_desc": "逐笔成交数量（股/份）",
+      "data_type": "NUMBER",
+      "unit": "股",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "数量",
+        "成交量",
+        "成交股数"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_price",
+      "pool_name": "成交价格",
+      "pool_desc": "逐笔成交价格（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "价格",
+        "成交单价",
+        "均价"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trade_amount",
+      "pool_name": "成交金额",
+      "pool_desc": "逐笔成交金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "成交额",
+        "总成交金额",
+        "成交金额合计"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_fee_amount",
+      "pool_name": "手续费",
+      "pool_desc": "逐笔交易手续费合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "手续费金额",
+        "交易手续费",
+        "总手续费"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_commission",
+      "pool_name": "佣金",
+      "pool_desc": "逐笔交易佣金金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "佣金金额",
+        "经纪佣金",
+        "交易佣金"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_slippage_bps",
+      "pool_name": "滑点",
+      "pool_desc": "逐笔成交滑点（bps）",
+      "data_type": "NUMBER",
+      "unit": "bps",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "滑点bps",
+        "滑点成本",
+        "交易滑点"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trade_channel",
+      "pool_name": "交易通道",
+      "pool_desc": "成交执行通道，如交易所竞价/大宗交易/询价交易",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易方式",
+        "执行通道",
+        "成交方式"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_settlement_date",
+      "pool_name": "结算日期",
+      "pool_desc": "成交结算日期（T+1）",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交割日期",
+        "清算日期",
+        "结算日"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_exec_id",
+      "pool_name": "成交编号",
+      "pool_desc": "逐笔成交唯一编号，如 EX000001",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "成交ID",
+        "exec_id",
+        "成交流水号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "pool_name": "交易台编码",
+      "pool_desc": "交易台桌编号：DESK_A ~ DESK_F",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易台",
+        "台桌",
+        "交易台桌",
+        "台桌编号"
+      ],
+      "enum_values": {
+        "DESK_A": "DESK_A",
+        "DESK_B": "DESK_B",
+        "DESK_C": "DESK_C",
+        "DESK_D": "DESK_D",
+        "DESK_E": "DESK_E",
+        "DESK_F": "DESK_F"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_dept",
+      "pool_name": "交易部门编码",
+      "pool_desc": "交易员所属部门编码",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "部门编码",
+        "交易部门",
+        "部门"
+      ],
+      "enum_values": {
+        "DEPT_CREDIT": "DEPT_CREDIT",
+        "DEPT_MARKET": "DEPT_MARKET",
+        "DEPT_EQUITY": "DEPT_EQUITY"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_buy_amount",
+      "pool_name": "买入金额",
+      "pool_desc": "每日买入成交金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "买入额",
+        "当日买入金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_sell_amount",
+      "pool_name": "卖出金额",
+      "pool_desc": "每日卖出成交金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "卖出额",
+        "当日卖出金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_inflow",
+      "pool_name": "资金流入",
+      "pool_desc": "交易台桌每日资金流入金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流入",
+        "资金流入金额",
+        "流入金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_outflow",
+      "pool_name": "资金流出",
+      "pool_desc": "交易台桌每日资金流出金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流出",
+        "资金流出金额",
+        "流出金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_net_inflow",
+      "pool_name": "净流入",
+      "pool_desc": "交易台桌每日资金净流入（买入-卖出，元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "资金净流入",
+        "净流入金额",
+        "净头寸",
+        "净流入"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trade_count",
+      "pool_name": "成交笔数",
+      "pool_desc": "每日逐笔成交笔数",
+      "data_type": "NUMBER",
+      "unit": "笔",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "成交次数",
+        "交易笔数"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_avg_slippage",
+      "pool_name": "平均滑点",
+      "pool_desc": "每日逐笔成交平均滑点（bps）",
+      "data_type": "NUMBER",
+      "unit": "bps",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "日平均滑点",
+        "均值滑点"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_total_trade_amount",
+      "pool_name": "汇总成交金额",
+      "pool_desc": "每日逐笔成交金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "汇总成交额",
+        "日成交金额合计"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_limit_usage_rate",
+      "pool_name": "限额使用率",
+      "pool_desc": "占用敞口 / 限额上限 * 100（%，limit_cap=0 时返回 NULL）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "使用率",
+        "限额占用率",
+        "限额使用比例",
+        "限额使用率(%)"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_limit",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_used_exposure}) * 100.0 / NULLIF(SUM(${pool_limit_cap}), 0), 2)",
+      "formula_deps": [
+        "pool_used_exposure",
+        "pool_limit_cap"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_avg_excess_return",
+      "pool_name": "平均超额收益",
+      "pool_desc": "平均超额收益（%，基于近1月收益率与业绩基准收益之差，NULLIF 防除零）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "平均超额收益率",
+        "超额收益均值",
+        "平均Alpha"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_excess_return}) / NULLIF(COUNT(${pool_excess_return}), 0), 2)",
+      "formula_deps": [
+        "pool_excess_return"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_net_inflow_ratio",
+      "pool_name": "净流入占比",
+      "pool_desc": "净流入 / 资金流入 * 100（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "净流入比例",
+        "资金净流入占比"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_ck_net_inflow}) * 100.0 / NULLIF(SUM(${pool_ck_inflow}), 0), 2)",
+      "formula_deps": [
+        "pool_ck_net_inflow",
+        "pool_ck_inflow"
+      ],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_avg_slippage_per_trade",
+      "pool_name": "单位成交平均滑点",
+      "pool_desc": "逐笔成交滑点合计 / 成交笔数（bps）",
+      "data_type": "NUMBER",
+      "unit": "bps",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "单笔平均滑点",
+        "每笔成交平均滑点",
+        "单位成交滑点"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_ck_slippage_bps}) / NULLIF(COUNT(${pool_ck_exec_id}), 0), 2)",
+      "formula_deps": [
+        "pool_ck_slippage_bps",
+        "pool_ck_exec_id"
+      ],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_fee_rate_bps",
+      "pool_name": "手续费率",
+      "pool_desc": "手续费 / 成交金额 * 10000（bps）",
+      "data_type": "NUMBER",
+      "unit": "bps",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "手续费率",
+        "手续费比例",
+        "交易手续费率",
+        "手续费率(bps)"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_ck_fee_amount}) * 10000.0 / NULLIF(SUM(${pool_ck_trade_amount}), 0), 2)",
+      "formula_deps": [
+        "pool_ck_fee_amount",
+        "pool_ck_trade_amount"
+      ],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_cash_position_percent",
+      "pool_name": "现金占比",
+      "pool_desc": "产品现金占比（%，NULLIF 防除零）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "现金占比",
+        "现金仓位占比",
+        "平均现金占比"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_cash_ratio}) * 100.0 / NULLIF(COUNT(${pool_cash_ratio}), 0), 2)",
+      "formula_deps": [
+        "pool_cash_ratio"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_equity_position_weighted",
+      "pool_name": "权益仓位加权均值",
+      "pool_desc": "以资产规模加权的权益仓位均值（%）",
+      "data_type": "NUMBER",
+      "unit": "%",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "加权权益仓位",
+        "权益仓位均值",
+        "规模加权权益仓位"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_equity_position_ratio} * ${pool_aum}) * 100.0 / NULLIF(SUM(${pool_aum}), 0), 2)",
+      "formula_deps": [
+        "pool_equity_position_ratio",
+        "pool_aum"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_net_subscribe_amount",
+      "pool_name": "申赎净额",
+      "pool_desc": "申购金额合计 - 赎回金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "净申购金额",
+        "申赎净流入",
+        "净申赎额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(CASE WHEN ${pool_flow_type} = 'SUBSCRIBE' THEN ${pool_flow_amount} ELSE 0 END) - SUM(CASE WHEN ${pool_flow_type} = 'REDEEM' THEN ${pool_flow_amount} ELSE 0 END), 2)",
+      "formula_deps": [
+        "pool_flow_type",
+        "pool_flow_amount"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_avg_flow_amount",
+      "pool_name": "平均申赎金额",
+      "pool_desc": "流水金额合计 / 流水笔数（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "单笔平均申赎金额",
+        "笔均申赎金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_flow_amount}) / NULLIF(COUNT(${pool_flow_id}), 0), 2)",
+      "formula_deps": [
+        "pool_flow_amount",
+        "pool_flow_id"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_avg_nav",
+      "pool_name": "平均单位净值",
+      "pool_desc": "参与计算样本的平均单位净值（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "净值均值",
+        "单位净值均值"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_product",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_nav}) / NULLIF(COUNT(${pool_nav}), 0), 4)",
+      "formula_deps": [
+        "pool_nav"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    }
+  ],
+  "mappings": [
+    {
+      "pool_id": "pool_prod_code",
+      "obj_id": "obj_prod_master",
+      "field_name": "prod_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_prod_code",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "prod_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_prod_code",
+      "obj_id": "obj_prod_perf",
+      "field_name": "prod_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_prod_code",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "prod_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_prod_name",
+      "obj_id": "obj_prod_master",
+      "field_name": "prod_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_holding_share",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "holding_share",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_prod_type",
+      "obj_id": "obj_prod_master",
+      "field_name": "prod_type",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trade_date",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trade_date",
+      "obj_id": "obj_prod_perf",
+      "field_name": "trade_date",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_trade_date",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "trade_date",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_risk_level",
+      "obj_id": "obj_prod_master",
+      "field_name": "risk_level",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_manager_name",
+      "obj_id": "obj_prod_master",
+      "field_name": "manager_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_nav",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "nav",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_aum",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "aum",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_return_1m",
+      "obj_id": "obj_prod_perf",
+      "field_name": "return_1m",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_return_ytd",
+      "obj_id": "obj_prod_perf",
+      "field_name": "return_ytd",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_max_drawdown",
+      "obj_id": "obj_prod_perf",
+      "field_name": "max_drawdown",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_accumulated_nav",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "accumulated_nav",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_leverage_ratio",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "leverage_ratio",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_cash_ratio",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "cash_ratio",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_equity_position_ratio",
+      "obj_id": "obj_prod_valuation",
+      "field_name": "equity_position_ratio",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sharpe_ratio",
+      "obj_id": "obj_prod_perf",
+      "field_name": "sharpe_ratio",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_annualized_volatility",
+      "obj_id": "obj_prod_perf",
+      "field_name": "annualized_volatility",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_benchmark_return",
+      "obj_id": "obj_prod_perf",
+      "field_name": "benchmark_return",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_excess_return",
+      "obj_id": "obj_prod_perf",
+      "field_name": "excess_return",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_prod_status",
+      "obj_id": "obj_prod_master",
+      "field_name": "prod_status",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_invest_style",
+      "obj_id": "obj_prod_master",
+      "field_name": "invest_style",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_benchmark",
+      "obj_id": "obj_prod_master",
+      "field_name": "benchmark",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_prod_currency",
+      "obj_id": "obj_prod_master",
+      "field_name": "currency",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_management_fee_rate",
+      "obj_id": "obj_prod_master",
+      "field_name": "management_fee_rate",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_custodian_fee_rate",
+      "obj_id": "obj_prod_master",
+      "field_name": "custodian_fee_rate",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_min_purchase_amount",
+      "obj_id": "obj_prod_master",
+      "field_name": "min_purchase_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_nav_frequency",
+      "obj_id": "obj_prod_master",
+      "field_name": "nav_frequency",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_fund_size_limit",
+      "obj_id": "obj_prod_master",
+      "field_name": "fund_size_limit",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_setup_date",
+      "obj_id": "obj_prod_master",
+      "field_name": "setup_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_contact_name",
+      "obj_id": "obj_prod_master",
+      "field_name": "contact_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_contact_phone",
+      "obj_id": "obj_prod_master",
+      "field_name": "contact_phone",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_id",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "flow_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_type",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "flow_type",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_amount",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_channel",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "channel",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_confirm_share",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "confirm_share",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_flow_date",
+      "obj_id": "obj_prod_flow_detail",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_id",
+      "obj_id": "obj_limit_rule",
+      "field_name": "limit_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_id",
+      "obj_id": "obj_limit_usage",
+      "field_name": "limit_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_limit_name",
+      "obj_id": "obj_limit_rule",
+      "field_name": "limit_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_portfolio_id",
+      "obj_id": "obj_limit_rule",
+      "field_name": "portfolio_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_desk",
+      "obj_id": "obj_limit_rule",
+      "field_name": "desk_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_desk",
+      "obj_id": "obj_limit_usage",
+      "field_name": "desk_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_limit_dept",
+      "obj_id": "obj_limit_rule",
+      "field_name": "dept_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_dept",
+      "obj_id": "obj_limit_usage",
+      "field_name": "dept_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_limit_manager",
+      "obj_id": "obj_limit_rule",
+      "field_name": "manager_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_manager",
+      "obj_id": "obj_limit_usage",
+      "field_name": "manager_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_limit_type",
+      "obj_id": "obj_limit_rule",
+      "field_name": "limit_type",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_cap",
+      "obj_id": "obj_limit_rule",
+      "field_name": "limit_cap",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_warn_ratio",
+      "obj_id": "obj_limit_rule",
+      "field_name": "warn_ratio",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_effective_date",
+      "obj_id": "obj_limit_rule",
+      "field_name": "effective_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_rule_status",
+      "obj_id": "obj_limit_rule",
+      "field_name": "rule_status",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_owner_name",
+      "obj_id": "obj_limit_rule",
+      "field_name": "owner_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_owner_phone",
+      "obj_id": "obj_limit_rule",
+      "field_name": "owner_phone",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_used_exposure",
+      "obj_id": "obj_limit_usage",
+      "field_name": "used_exposure",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_limit_usage_date",
+      "obj_id": "obj_limit_usage",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_manager_id",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "manager_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_manager_name",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "manager_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_dept_code",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "dept_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_dept_name",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "dept_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_desk_id",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "desk_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_desk_name",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "desk_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_role_code",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "role_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_role_name",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "role_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_path",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "org_path",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_email",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "email",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_hire_date",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "hire_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_org_status",
+      "obj_id": "obj_org_hierarchy",
+      "field_name": "status",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_cal_date",
+      "obj_id": "obj_trade_calendar",
+      "field_name": "cal_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_is_trading_day",
+      "obj_id": "obj_trade_calendar",
+      "field_name": "is_trading_day",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_code",
+      "obj_id": "obj_security_info",
+      "field_name": "sec_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_name",
+      "obj_id": "obj_security_info",
+      "field_name": "sec_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_asset_class",
+      "obj_id": "obj_security_info",
+      "field_name": "asset_class",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_industry_l1",
+      "obj_id": "obj_security_info",
+      "field_name": "industry_l1",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_industry_l2",
+      "obj_id": "obj_security_info",
+      "field_name": "industry_l2",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_exchange",
+      "obj_id": "obj_security_info",
+      "field_name": "exchange",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_credit_rating",
+      "obj_id": "obj_security_info",
+      "field_name": "credit_rating",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_issuer",
+      "obj_id": "obj_security_info",
+      "field_name": "issuer",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_listing_date",
+      "obj_id": "obj_security_info",
+      "field_name": "listing_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_par_value",
+      "obj_id": "obj_security_info",
+      "field_name": "par_value",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_currency",
+      "obj_id": "obj_security_info",
+      "field_name": "currency",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_coupon_rate",
+      "obj_id": "obj_security_info",
+      "field_name": "coupon_rate",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_sec_status",
+      "obj_id": "obj_security_info",
+      "field_name": "status",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_id",
+      "obj_id": "obj_trader_broker",
+      "field_name": "trader_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_id",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trader_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_trader_name",
+      "obj_id": "obj_trader_broker",
+      "field_name": "trader_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_name",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trader_name",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_trader_phone",
+      "obj_id": "obj_trader_broker",
+      "field_name": "trader_phone",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_phone",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trader_phone",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_trader_email",
+      "obj_id": "obj_trader_broker",
+      "field_name": "trader_email",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_broker_code",
+      "obj_id": "obj_trader_broker",
+      "field_name": "broker_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_broker_name",
+      "obj_id": "obj_trader_broker",
+      "field_name": "broker_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_role",
+      "obj_id": "obj_trader_broker",
+      "field_name": "role",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_license",
+      "obj_id": "obj_trader_broker",
+      "field_name": "license_no",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_hire_date",
+      "obj_id": "obj_trader_broker",
+      "field_name": "hire_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_status",
+      "obj_id": "obj_trader_broker",
+      "field_name": "status",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "trade_date",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_prod_code",
+      "obj_id": "obj_trade_execution",
+      "field_name": "prod_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_prod_code",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "prod_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_sec_code",
+      "obj_id": "obj_trade_execution",
+      "field_name": "sec_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_side",
+      "obj_id": "obj_trade_execution",
+      "field_name": "side",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_quantity",
+      "obj_id": "obj_trade_execution",
+      "field_name": "quantity",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_price",
+      "obj_id": "obj_trade_execution",
+      "field_name": "price",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_amount",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trade_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_fee_amount",
+      "obj_id": "obj_trade_execution",
+      "field_name": "fee_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_fee_amount",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "total_fee_amount",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_commission",
+      "obj_id": "obj_trade_execution",
+      "field_name": "commission_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_slippage_bps",
+      "obj_id": "obj_trade_execution",
+      "field_name": "slippage_bps",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_channel",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trade_channel",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_settlement_date",
+      "obj_id": "obj_trade_execution",
+      "field_name": "settlement_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_exec_id",
+      "obj_id": "obj_trade_execution",
+      "field_name": "exec_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "obj_id": "obj_trade_execution",
+      "field_name": "desk_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "desk_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "obj_id": "obj_trader_broker",
+      "field_name": "desk_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_dept",
+      "obj_id": "obj_trade_execution",
+      "field_name": "dept_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_dept",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "dept_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_dept",
+      "obj_id": "obj_trader_broker",
+      "field_name": "dept_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_buy_amount",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "buy_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_sell_amount",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "sell_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_inflow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "inflow_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_outflow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "outflow_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_net_inflow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "net_inflow",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_count",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "trade_count",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_avg_slippage",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "avg_slippage_bps",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_total_trade_amount",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "total_trade_amount",
+      "is_primary": true
+    }
+  ],
+  "edges": [
+    {
+      "left_obj_id": "obj_prod_master",
+      "right_obj_id": "obj_prod_valuation",
+      "cardinality": "1:N",
+      "description": "产品主数据与每日估值按产品代码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_prod_master",
+      "right_obj_id": "obj_prod_perf",
+      "cardinality": "1:N",
+      "description": "产品主数据与每日业绩按产品代码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_prod_valuation",
+      "right_obj_id": "obj_prod_perf",
+      "cardinality": "1:1",
+      "description": "每日估值与每日业绩按产品代码+交易日期关联（1:1，公共水位线对齐）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        },
+        {
+          "left_field": "trade_date",
+          "right_field": "trade_date"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_prod_master",
+      "right_obj_id": "obj_prod_flow_detail",
+      "cardinality": "1:N",
+      "description": "产品主数据与申赎流水明细按产品代码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_prod_valuation",
+      "right_obj_id": "obj_prod_flow_detail",
+      "cardinality": "N:M",
+      "description": "每日估值与申赎流水按产品代码+交易日关联（N:M，聚合前需先预聚合防膨胀）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        },
+        {
+          "left_field": "trade_date",
+          "right_field": "trade_date"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_org_hierarchy",
+      "right_obj_id": "obj_prod_master",
+      "cardinality": "1:N",
+      "description": "组织基金经理与产品主数据按经理编码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "manager_id",
+          "right_field": "manager_id"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_org_hierarchy",
+      "right_obj_id": "obj_limit_rule",
+      "cardinality": "1:N",
+      "description": "组织基金经理与合规限额规则按经理编码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "manager_id",
+          "right_field": "manager_id"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_prod_master",
+      "right_obj_id": "obj_limit_rule",
+      "cardinality": "1:N",
+      "description": "产品主数据与合规限额规则按产品代码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "portfolio_id"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_limit_rule",
+      "right_obj_id": "obj_limit_usage",
+      "cardinality": "1:N",
+      "description": "合规限额规则与每日占用按限额编号关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "limit_id",
+          "right_field": "limit_id"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_trader_broker",
+      "right_obj_id": "obj_trade_execution",
+      "cardinality": "1:N",
+      "description": "交易员经纪商维表与逐笔成交明细按交易员编号关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "trader_id",
+          "right_field": "trader_id"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_security_info",
+      "right_obj_id": "obj_trade_execution",
+      "cardinality": "1:N",
+      "description": "证券信息维表与逐笔成交明细按证券代码关联（1:N）",
+      "join_keys": [
+        {
+          "left_field": "sec_code",
+          "right_field": "sec_code"
+        }
+      ]
+    },
+    {
+      "left_obj_id": "obj_trade_flow_daily",
+      "right_obj_id": "obj_trade_execution",
+      "cardinality": "N:M",
+      "description": "每日资金流水汇总与逐笔成交明细按产品+日期+台桌+部门关联（N:M，聚合前先预聚合防膨胀）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        },
+        {
+          "left_field": "trade_date",
+          "right_field": "trade_date"
+        },
+        {
+          "left_field": "desk_id",
+          "right_field": "desk_id"
+        },
+        {
+          "left_field": "dept_code",
+          "right_field": "dept_code"
+        }
+      ]
+    }
+  ],
+  "entity_configs": [
+    {
+      "entity_index_key": "idx_product",
+      "domain_id": "dom_product",
+      "display_name": "产品",
+      "source_object_id": "obj_prod_master",
+      "code_col": "prod_code",
+      "name_col": "prod_name",
+      "alias_cols": [],
+      "target_code_pool_id": "pool_prod_code",
+      "status": "ACTIVE"
+    },
+    {
+      "entity_index_key": "idx_security",
+      "domain_id": "dom_org_security",
+      "display_name": "证券标的",
+      "source_object_id": "obj_security_info",
+      "code_col": "sec_code",
+      "name_col": "sec_name",
+      "alias_cols": [
+        "issuer"
+      ],
+      "target_code_pool_id": "pool_sec_code",
+      "status": "ACTIVE"
+    },
+    {
+      "entity_index_key": "idx_limit_rule",
+      "domain_id": "dom_limit",
+      "display_name": "限额规则",
+      "source_object_id": "obj_limit_rule",
+      "code_col": "limit_id",
+      "name_col": "limit_name",
+      "alias_cols": [],
+      "target_code_pool_id": "pool_limit_id",
+      "status": "ACTIVE"
+    }
+  ],
+  "few_shots": [
+    {
+      "shot_id": "shot_p4_prod_latest_nav",
+      "domain_id": "dom_product",
+      "question": "查目前各产品的产品代码、产品名称、单位净值和资产规模",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_nav",
+            "agg": "NONE",
+            "alias": "单位净值"
+          },
+          {
+            "pool_id": "pool_aum",
+            "agg": "NONE",
+            "alias": "资产规模"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "产品主数据与每日估值跨表关联，LATEST 取最新交易日 2026-12-18",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_prod_top_holding",
+      "domain_id": "dom_product",
+      "question": "查目前持仓份额前5的产品名称和持仓份额",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_name",
+            "agg": "NONE",
+            "alias": "产品名称"
+          },
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "alias": "持仓份额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_holding_share",
+            "agg": "NONE",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 5
+      },
+      "note": "单表 0-JOIN 降级 + 排序截断 Top5",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_prod_flow_summary",
+      "domain_id": "dom_product",
+      "question": "查目前各产品的申赎类型、申赎金额和申赎渠道",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_flow_type",
+            "agg": "NONE",
+            "alias": "申赎类型"
+          },
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "alias": "申赎金额"
+          },
+          {
+            "pool_id": "pool_flow_channel",
+            "agg": "NONE",
+            "alias": "申赎渠道"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_flow_amount",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "申赎流水明细表 0-JOIN 聚合，按产品+类型+渠道汇总",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_limit_usage_ge80",
+      "domain_id": "dom_limit",
+      "question": "查目前限额使用率大于等于80%的限额名称、限额上限、占用敞口和限额使用率",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_limit_cap",
+            "agg": "SUM",
+            "alias": "限额上限"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          },
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "alias": "限额使用率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_limit_usage_rate",
+              "agg": "NONE",
+              "op": "GTE",
+              "value": [
+                80
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "限额使用率衍生公式（NULLIF 防除零）+ 预警过滤",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_limit_over_100",
+      "domain_id": "dom_limit",
+      "question": "查目前超限的限额名称、占用敞口和限额使用率",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_name",
+            "agg": "NONE",
+            "alias": "限额名称"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          },
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "alias": "限额使用率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_limit_usage_rate",
+              "agg": "NONE",
+              "op": "GTE",
+              "value": [
+                100
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_usage_rate",
+            "agg": "NONE",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "超限查询（>=100%）",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_limit_by_desk",
+      "domain_id": "dom_limit",
+      "question": "查各交易台的限额上限和占用敞口",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_limit_desk",
+            "agg": "NONE",
+            "alias": "交易台"
+          },
+          {
+            "pool_id": "pool_limit_cap",
+            "agg": "SUM",
+            "alias": "限额上限"
+          },
+          {
+            "pool_id": "pool_used_exposure",
+            "agg": "SUM",
+            "alias": "占用敞口"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_limit_usage_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_limit_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "按交易台分组聚合，desk_id 受 rls_desk 隔离",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_trade_fee_rate",
+      "domain_id": "dom_trade_flow",
+      "question": "查目前各产品的成交金额、手续费和手续费率",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_ck_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_fee_rate_bps",
+            "agg": "NONE",
+            "alias": "手续费率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "ClickHouse 逐笔成交 4 万行聚合 + 手续费率 bps 衍生公式",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_trade_desk_flow",
+      "domain_id": "dom_trade_flow",
+      "question": "查目前各交易台的资金流入、流出和净流入",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "alias": "交易台"
+          },
+          {
+            "pool_id": "pool_ck_inflow",
+            "agg": "SUM",
+            "alias": "资金流入"
+          },
+          {
+            "pool_id": "pool_ck_outflow",
+            "agg": "SUM",
+            "alias": "资金流出"
+          },
+          {
+            "pool_id": "pool_ck_net_inflow",
+            "agg": "SUM",
+            "alias": "净流入"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_desk",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "每日资金流水汇总 12,000 行按台桌聚合",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_trade_trader_phone",
+      "domain_id": "dom_trade_flow",
+      "question": "查交易员姓名、交易员手机号和成交金额",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "alias": "交易员姓名"
+          },
+          {
+            "pool_id": "pool_trader_phone",
+            "agg": "NONE",
+            "alias": "交易员手机号"
+          },
+          {
+            "pool_id": "pool_ck_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "PII 脱敏前置验证样例（trader_phone 对 FUND_MANAGER 脱敏，ADMIN/COMPLIANCE_OFFICER 明文）",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_org_desk_managers",
+      "domain_id": "dom_org_security",
+      "question": "查各交易台的基金经理姓名、所属部门和交易台名称",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_org_dept_name",
+            "agg": "NONE",
+            "alias": "部门名称"
+          },
+          {
+            "pool_id": "pool_org_desk_name",
+            "agg": "NONE",
+            "alias": "交易台名称"
+          },
+          {
+            "pool_id": "pool_org_manager_name",
+            "agg": "NONE",
+            "alias": "基金经理姓名"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_org_manager_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "组织层级 60 行维表查询，dept_code 受 rls_dept 隔离",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_security_rating",
+      "domain_id": "dom_org_security",
+      "question": "查各证券的证券简称、资产大类、一级行业和信用评级",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_sec_name",
+            "agg": "NONE",
+            "alias": "证券简称"
+          },
+          {
+            "pool_id": "pool_sec_asset_class",
+            "agg": "NONE",
+            "alias": "资产大类"
+          },
+          {
+            "pool_id": "pool_sec_industry_l1",
+            "agg": "NONE",
+            "alias": "一级行业"
+          },
+          {
+            "pool_id": "pool_sec_credit_rating",
+            "agg": "NONE",
+            "alias": "信用评级"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "pool_id": "pool_sec_asset_class",
+              "agg": "NONE",
+              "op": "EQ",
+              "value": [
+                "债券"
+              ]
+            }
+          ]
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_sec_code",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "证券维表 200 行按资产大类过滤",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_p4_trader_broker",
+      "domain_id": "dom_org_security",
+      "question": "查交易员的交易员姓名、经纪商名称和交易员角色",
+      "dsl_json": {
+        "status": "READY",
+        "select": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "alias": "交易员姓名"
+          },
+          {
+            "pool_id": "pool_broker_name",
+            "agg": "NONE",
+            "alias": "经纪商名称"
+          },
+          {
+            "pool_id": "pool_trader_role",
+            "agg": "NONE",
+            "alias": "交易员角色"
+          }
+        ],
+        "time_range": null,
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trader_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "交易员经纪商维表查询（默认仅返回交易员维度，trader_name 等 PII 列按脱敏规则处理）",
+      "status": "ACTIVE"
+    }
+  ]
+}

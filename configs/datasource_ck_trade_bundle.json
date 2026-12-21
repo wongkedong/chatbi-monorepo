@@ -1,0 +1,585 @@
+{
+  "bundle_name": "ClickHouse 高频交易成交与资金流水专题（零代码扩域配置包）",
+  "bundle_version": "1.0.0",
+  "required_rls_policies": [
+    "rls_desk"
+  ],
+  "datasource": {
+    "ds_id": "ds_ck_trade",
+    "ds_name": "ClickHouse 高频交易流水模拟库",
+    "dialect": "clickhouse",
+    "host": "clickhouse-trade",
+    "port": 8123,
+    "database_name": "trade_ck",
+    "username": "ck_ro",
+    "password": "ck_ro_pass",
+    "extra_params_json": {},
+    "is_default": false,
+    "status": "ACTIVE"
+  },
+  "rls_rules": [
+    {
+      "policy_key": "rls_desk",
+      "policy_name": "合规限额交易台数据权限隔离",
+      "rule_name": "按交易台编码隔离数据",
+      "filter_expr": "desk_id IN (:allowed_values)",
+      "description": "按当前用户 JWT attributes.allowed_desk_ids 过滤 desk_id，缺少属性时 Fail-Closed；COMPLIANCE_OFFICER 跨台桌合规巡检放行",
+      "value_type": "STRING",
+      "allow_bypass_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ],
+      "user_attr_key": "allowed_desk_ids",
+      "status": "ACTIVE",
+      "is_active": true
+    }
+  ],
+  "domain": {
+    "domain_id": "dom_trade_flow",
+    "domain_name": "高频交易与资金流水域",
+    "entity_name": "交易台桌",
+    "description": "ClickHouse 高频交易流水模拟库：逐笔成交明细、手续费与每日资金流向分析",
+    "prompt_hints": "成交金额指逐笔成交金额合计（trade_amount）；手续费为逐笔交易手续费（fee_amount）；手续费率为 手续费 / 成交金额 * 10000（单位 bps，衍生公式池）；净流入为每日资金流入减流出的净额；交易员姓名与交易员手机号属于敏感信息，查询结果与解读均按脱敏规则处理；按交易台桌编码（desk_id）隔离数据，合规官可跨台桌巡检。",
+    "status": "ACTIVE"
+  },
+  "objects": [
+    {
+      "obj_id": "obj_trade_execution",
+      "obj_name": "高频交易逐笔成交明细",
+      "obj_desc": "ClickHouse 逐笔成交明细（交易台桌、产品、买卖方向、成交金额、手续费、交易员），粒度：逐笔成交",
+      "table_name": "dwd_trade_execution",
+      "sql_template": "SELECT exec_id, prod_code, trade_date, side, trade_amount, fee_amount, desk_id, trader_name, trader_phone FROM dwd_trade_execution",
+      "grain": "EXEC",
+      "layer_weight": 5,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "datasource_id": "ds_ck_trade"
+    },
+    {
+      "obj_id": "obj_trade_flow_daily",
+      "obj_name": "每日资金流水汇总",
+      "obj_desc": "ClickHouse 交易台桌每日资金流入、流出与净流入汇总，粒度：台桌×产品×交易日",
+      "table_name": "dws_trade_flow_daily",
+      "sql_template": "SELECT prod_code, trade_date, inflow_amount, outflow_amount, net_flow, desk_id FROM dws_trade_flow_daily",
+      "grain": "DESK_PROD_DATE",
+      "layer_weight": 6,
+      "latest_biz_date": "2026-12-18",
+      "rls_policy_key": "rls_desk",
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "datasource_id": "ds_ck_trade"
+    }
+  ],
+  "pools": [
+    {
+      "pool_id": "pool_ck_prod_code",
+      "pool_name": "产品代码",
+      "pool_desc": "交易标的产品代码，如 600519.SH",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "产品",
+        "标的代码",
+        "产品编号"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "pool_name": "台桌",
+      "pool_desc": "交易台桌编号：DESK_A / DESK_B",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易台桌",
+        "台桌编号",
+        "交易部门",
+        "交易台"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "pool_name": "交易日期",
+      "pool_desc": "成交与资金流水统计交易日",
+      "data_type": "DATE",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": true,
+      "synonyms": [
+        "交易日",
+        "成交日期",
+        "数据日期"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_side",
+      "pool_name": "买卖方向",
+      "pool_desc": "成交方向枚举：买入（BUY）/ 卖出（SELL）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "方向",
+        "交易方向",
+        "买卖方向"
+      ],
+      "enum_values": {
+        "买入": "BUY",
+        "卖出": "SELL"
+      },
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_ck_trader_name",
+      "pool_name": "交易员",
+      "pool_desc": "交易员姓名",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "交易员姓名"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_trader_phone",
+      "pool_name": "交易员手机号",
+      "pool_desc": "交易员手机号（PHONE 脱敏，仅 ADMIN/COMPLIANCE_OFFICER 明文可见）",
+      "data_type": "STRING",
+      "unit": null,
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "手机号",
+        "手机号码",
+        "交易员电话"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "PHONE",
+      "unmask_roles": [
+        "ADMIN",
+        "COMPLIANCE_OFFICER"
+      ]
+    },
+    {
+      "pool_id": "pool_trade_amount",
+      "pool_name": "成交金额",
+      "pool_desc": "逐笔成交金额合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "HARD",
+      "is_time_axis": false,
+      "synonyms": [
+        "成交额",
+        "总成交金额",
+        "成交金额合计"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_fee_amount",
+      "pool_name": "手续费",
+      "pool_desc": "逐笔交易手续费合计（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "手续费金额",
+        "佣金",
+        "交易手续费",
+        "总手续费"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_inflow",
+      "pool_name": "资金流入",
+      "pool_desc": "交易台桌每日资金流入金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流入",
+        "资金流入金额",
+        "流入金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_outflow",
+      "pool_name": "资金流出",
+      "pool_desc": "交易台桌每日资金流出金额（元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "流出",
+        "资金流出金额",
+        "流出金额"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_net_flow",
+      "pool_name": "净流入",
+      "pool_desc": "交易台桌每日资金净流入（流入 - 流出，元）",
+      "data_type": "NUMBER",
+      "unit": "元",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "资金净流入",
+        "净流入金额",
+        "净头寸"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "BASE",
+      "formula_expr": null,
+      "formula_deps": [],
+      "additivity": "ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    },
+    {
+      "pool_id": "pool_fee_rate",
+      "pool_name": "手续费率",
+      "pool_desc": "手续费率 = 手续费 / 成交金额 * 10000（单位 bps，含 NULLIF 除零保护）",
+      "data_type": "NUMBER",
+      "unit": "bps",
+      "lock_level": "SOFT",
+      "is_time_axis": false,
+      "synonyms": [
+        "费率",
+        "手续费比例",
+        "交易费率"
+      ],
+      "enum_values": null,
+      "status": "ACTIVE",
+      "domain_id": "dom_trade_flow",
+      "pool_kind": "FORMULA",
+      "formula_expr": "ROUND(SUM(${pool_fee_amount}) * 10000.0 / NULLIF(SUM(${pool_trade_amount}), 0), 2)",
+      "formula_deps": [
+        "pool_fee_amount",
+        "pool_trade_amount"
+      ],
+      "additivity": "NON_ADDITIVE",
+      "entity_index_key": null,
+      "masking_rule": "NONE",
+      "unmask_roles": []
+    }
+  ],
+  "mappings": [
+    {
+      "pool_id": "pool_ck_prod_code",
+      "obj_id": "obj_trade_execution",
+      "field_name": "prod_code",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_prod_code",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "prod_code",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "obj_id": "obj_trade_execution",
+      "field_name": "desk_id",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_desk",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "desk_id",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trade_date",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trade_date",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "trade_date",
+      "is_primary": false
+    },
+    {
+      "pool_id": "pool_ck_side",
+      "obj_id": "obj_trade_execution",
+      "field_name": "side",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_ck_trader_name",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trader_name",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trader_phone",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trader_phone",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_trade_amount",
+      "obj_id": "obj_trade_execution",
+      "field_name": "trade_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_fee_amount",
+      "obj_id": "obj_trade_execution",
+      "field_name": "fee_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_inflow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "inflow_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_outflow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "outflow_amount",
+      "is_primary": true
+    },
+    {
+      "pool_id": "pool_net_flow",
+      "obj_id": "obj_trade_flow_daily",
+      "field_name": "net_flow",
+      "is_primary": true
+    }
+  ],
+  "edges": [
+    {
+      "left_obj_id": "obj_trade_flow_daily",
+      "right_obj_id": "obj_trade_execution",
+      "cardinality": "N:M",
+      "description": "每日资金流水汇总与逐笔成交明细按台桌/产品/交易日关联（N:M，聚合前先按局部键预聚合防膨胀）",
+      "join_keys": [
+        {
+          "left_field": "prod_code",
+          "right_field": "prod_code"
+        },
+        {
+          "left_field": "trade_date",
+          "right_field": "trade_date"
+        },
+        {
+          "left_field": "desk_id",
+          "right_field": "desk_id"
+        }
+      ]
+    }
+  ],
+  "few_shots": [
+    {
+      "shot_id": "shot_trade_fee_rate",
+      "domain_id": "dom_trade_flow",
+      "question": "查目前各产品的总成交金额、手续费和手续费率",
+      "dsl_json": {
+        "status": "READY",
+        "clarification_msg": null,
+        "select": [
+          {
+            "pool_id": "pool_ck_prod_code",
+            "agg": "NONE",
+            "alias": "产品代码"
+          },
+          {
+            "pool_id": "pool_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          },
+          {
+            "pool_id": "pool_fee_amount",
+            "agg": "SUM",
+            "alias": "手续费"
+          },
+          {
+            "pool_id": "pool_fee_rate",
+            "agg": "NONE",
+            "alias": "手续费率"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_trade_amount",
+            "agg": "SUM",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "ClickHouse 交易流水衍生公式（手续费率 bps，含 NULLIF 除零保护）",
+      "status": "ACTIVE"
+    },
+    {
+      "shot_id": "shot_trade_trader_phone",
+      "domain_id": "dom_trade_flow",
+      "question": "查交易员姓名、交易员手机号和成交金额",
+      "dsl_json": {
+        "status": "READY",
+        "clarification_msg": null,
+        "select": [
+          {
+            "pool_id": "pool_ck_trader_name",
+            "agg": "NONE",
+            "alias": "交易员"
+          },
+          {
+            "pool_id": "pool_trader_phone",
+            "agg": "NONE",
+            "alias": "交易员手机号"
+          },
+          {
+            "pool_id": "pool_trade_amount",
+            "agg": "SUM",
+            "alias": "成交金额"
+          }
+        ],
+        "time_range": {
+          "time_pool_id": "pool_ck_trade_date",
+          "type": "LATEST",
+          "relative_unit": null,
+          "relative_value": null,
+          "start_date": null,
+          "end_date": null
+        },
+        "filters": {
+          "logic": "AND",
+          "conditions": []
+        },
+        "order_by": [
+          {
+            "pool_id": "pool_ck_trader_name",
+            "agg": "NONE",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "note": "交易员手机号 PHONE 脱敏前置验证样例",
+      "status": "ACTIVE"
+    }
+  ]
+}

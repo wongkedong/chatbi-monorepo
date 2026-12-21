@@ -1,0 +1,298 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: chatbi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: chatbi-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  mysql-risk:
+    image: mysql:8.0
+    container_name: chatbi-mysql-risk
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql_risk_data:/var/lib/mysql
+      - ./infra/mysql/init_risk.sql:/docker-entrypoint-initdb.d/01_init_risk.sql:ro
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  # Phase 2.5：ClickHouse 模拟高频交易流水库 —— 网络隔离红线：仅挂 db_net，
+  # 不暴露任何宿主机端口（仅 dev 编排映射 8123 供本地调试）。
+  clickhouse-trade:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: chatbi-clickhouse-trade
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse_trade_data:/var/lib/clickhouse
+      - ./infra/clickhouse/init_trade.sql:/docker-entrypoint-initdb.d/01_init_trade.sql:ro
+      - ./infra/clickhouse/users.d/readonly_user.xml:/etc/clickhouse-server/users.d/readonly_user.xml:ro
+      - ./infra/clickhouse/users.d/admin_user.xml:/etc/clickhouse-server/users.d/admin_user.xml:ro
+    networks:
+      - db_net
+    healthcheck:
+      # 注：容器内 busybox wget 会将 localhost 解析为 IPv6 [::1]，
+      # 而 ClickHouse 默认仅监听 IPv4，故健康检查显式使用 127.0.0.1。
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  cokeai:
+    build:
+      context: ./ChatbiPlatform/cokeai
+      dockerfile: Dockerfile
+    container_name: cokeai
+    restart: unless-stopped
+    environment:
+      LLM_MODE: ${LLM_MODE:-mock}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://127.0.0.1:8000/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-EMPTY}
+      LLM_MODEL: ${LLM_MODEL:-qwen4-35b-a3b}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-chatbi-internal-token}
+      CORE_SERVICE_URL: http://cokecatalog:8000
+      CORE_SERVICE_TIMEOUT: ${CORE_SERVICE_TIMEOUT:-3}
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      # 默认接入宿主机 F:\ai\st-env 启动的本地 Embedding OpenAI 兼容网关
+      # （infra/finetune/embedding/serve_embedding_api.py，模型 F:\models\bge-small-finance-v2）
+      EMBEDDING_MODE: ${EMBEDDING_MODE:-openai_api}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-/models/bge-small-finance-v2}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      EMBEDDING_API_BASE: ${EMBEDDING_API_BASE:-http://host.docker.internal:8100/v1}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      RERANKER_MODE: ${RERANKER_MODE:-mock}
+      RERANKER_MODEL_NAME: ${RERANKER_MODEL_NAME:-BAAI/bge-reranker-base}
+      RERANKER_API_BASE: ${RERANKER_API_BASE:-}
+      RERANKER_API_KEY: ${RERANKER_API_KEY:-}
+    # 严禁向 cokeai 注入任何 POSTGRES_/META_DB_/WH_ 数据库配置
+    depends_on:
+      cokecatalog:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - internal_ai_net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2); raise SystemExit(0 if r.status == 200 else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.14.3
+    container_name: chatbi-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - internal_ai_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  cokesandbox:
+    build:
+      context: ./ChatbiPlatform/cokesandbox
+      dockerfile: Dockerfile
+    container_name: cokesandbox
+    restart: unless-stopped
+    # 沙箱物理断网红线：仅加入 internal: true 的 sandbox_net，严禁接入 db_net / 公网
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    cpus: "0.5"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - sandbox_net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2); raise SystemExit(0 if r.status == 200 else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  cokecatalog:
+    build:
+      context: ./ChatbiPlatform/cokecatalog
+      dockerfile: Dockerfile
+    container_name: cokecatalog
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      META_DB_NAME: ${META_DB_NAME:-chatbi_meta}
+      META_DB_USER: ${META_DB_USER:-meta_app}
+      META_DB_PASSWORD: ${META_DB_PASSWORD:-meta_app_pwd}
+      WH_DB_NAME: ${WH_DB_NAME:-chatbi_warehouse}
+      WH_RO_USER: ${WH_RO_USER:-wh_readonly}
+      WH_RO_PASSWORD: ${WH_RO_PASSWORD:-wh_readonly_pwd}
+      WH_ADMIN_USER: ${WH_ADMIN_USER:-postgres}
+      WH_ADMIN_PASSWORD: ${WH_ADMIN_PASSWORD:-postgres}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-chatbi-internal-token}
+      AI_SERVICE_URL: http://cokeai:8001
+      AI_SERVICE_TIMEOUT: ${AI_SERVICE_TIMEOUT:-60}
+      AI_STREAM_TIMEOUT: ${AI_STREAM_TIMEOUT:-120}
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      REDIS_URL: redis://redis:6379/0
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-DEKbi3fpCz1JGG0Ck0FpjWCD0-lSZhb-0Fk7mKqCBmc=}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-chatbi-dev-jwt-secret-change-me}
+      AUTH_MODE: ${AUTH_MODE:-mock_sso}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      SANDBOX_URL: http://cokesandbox:8002
+      PUBLIC_WEB_URL: http://localhost:8080
+      IM_MOCK_ENABLED: "true"
+      IM_CALLBACK_SECRET: ${IM_CALLBACK_SECRET:-dev-im-secret}
+      INSPECTION_CRON: "${INSPECTION_CRON:-0 7 * * *}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      cokesandbox:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - edge_net
+      - internal_ai_net
+      - db_net
+      - sandbox_net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2); raise SystemExit(0 if r.status == 200 else 1)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: chatbi-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      cokecatalog:
+        condition: service_healthy
+      cokeai:
+        condition: service_healthy
+    networks:
+      - internal_ai_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/healthy || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  cokeweb:
+    build:
+      context: .
+      dockerfile: ChatbiPlatform/cokeweb/Dockerfile
+    container_name: cokeweb
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      cokecatalog:
+        condition: service_healthy
+      cokeai:
+        condition: service_healthy
+    networks:
+      - edge_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+networks:
+  edge_net:
+    driver: bridge
+  internal_ai_net:
+    driver: bridge
+  db_net:
+    driver: bridge
+  # Phase 3A：沙箱专用内部网络，internal: true 彻底断绝外网路由
+  sandbox_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:
+  es_data:
+  redis_data:
+  mysql_risk_data:
+  clickhouse_trade_data:

@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+pydantic
+httpx
+openai
+rank-bm25
+jieba
+elasticsearch>=8.14,<9
+aiohttp
+prometheus-client
+pytest
