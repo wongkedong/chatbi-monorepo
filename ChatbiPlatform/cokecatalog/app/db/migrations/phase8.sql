@@ -70,10 +70,14 @@ CREATE TABLE IF NOT EXISTS query_parse_artifact (
     intent_type             VARCHAR(32) DEFAULT 'NEW_QUERY',
     change_notes            JSONB,
     alternative_interpretations JSONB,
+    rule_corrections        JSONB NOT NULL DEFAULT '[]'::JSONB,
     rewritten_question      TEXT,
     executed_at             TIMESTAMPTZ,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE query_parse_artifact
+    ADD COLUMN IF NOT EXISTS rule_corrections JSONB NOT NULL DEFAULT '[]'::JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_parse_artifact_query_id
     ON query_parse_artifact (query_id);

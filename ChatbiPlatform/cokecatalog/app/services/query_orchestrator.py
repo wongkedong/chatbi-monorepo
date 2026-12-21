@@ -346,7 +346,9 @@ def _write_audit_log(
     parsed_s2sql: str | None = None,
     corrected_s2sql: str | None = None,
     sc_consensus_score: float | None = None,
+    rule_corrections: list[str] | None = None,
 ) -> None:
+    _ = rule_corrections
     conn = get_meta_conn()
     try:
         conn.execute(
@@ -637,10 +639,18 @@ def _extract_s2sql_fields(extras: dict[str, Any] | None) -> dict[str, Any]:
         score_value = float(score) if score is not None else None
     except (TypeError, ValueError):
         score_value = None
+    raw_corrections = payload.get("rule_corrections")
+    if isinstance(raw_corrections, str):
+        corrections = [raw_corrections] if raw_corrections.strip() else []
+    elif isinstance(raw_corrections, (list, tuple, set)):
+        corrections = [str(item) for item in raw_corrections if str(item).strip()]
+    else:
+        corrections = []
     return {
         "parsed_s2sql": payload.get("parsed_s2sql"),
         "corrected_s2sql": payload.get("corrected_s2sql"),
         "sc_consensus_score": score_value,
+        "rule_corrections": corrections,
     }
 
 
@@ -1740,9 +1750,9 @@ def _insert_parse_artifact(record: dict[str, Any]) -> None:
             " caliber_card_json, status, sc_votes, sc_consensus_score, "
             " datasource_id, recalled_pools, masking_specs, columns_meta, "
             " telemetry, intent_type, change_notes, alternative_interpretations, "
-            " rewritten_question) "
+            " rule_corrections, rewritten_question) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            " %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 record["parse_id"],
                 record["query_id"],
@@ -1768,6 +1778,7 @@ def _insert_parse_artifact(record: dict[str, Any]) -> None:
                 record.get("intent_type") or "NEW_QUERY",
                 Jsonb(record.get("change_notes") or []),
                 Jsonb(record.get("alternative_interpretations") or []),
+                Jsonb(record.get("rule_corrections") or []),
                 record.get("rewritten_question"),
             ),
         )
@@ -1943,6 +1954,7 @@ async def parse_query(
             "intent_type": intent_type,
             "change_notes": change_notes,
             "alternative_interpretations": alternatives,
+            "rule_corrections": s2sql_fields.get("rule_corrections") or [],
             "rewritten_question": rewritten_question,
         }
     )
@@ -1956,6 +1968,7 @@ async def parse_query(
         "corrected_s2sql": s2sql_fields.get("corrected_s2sql"),
         "physical_sql": physical_sql,
         "sc_consensus_score": s2sql_fields.get("sc_consensus_score"),
+        "rule_corrections": s2sql_fields.get("rule_corrections") or [],
         "caliber_card": caliber_card,
         "sc_votes": sc_votes,
         "session_id": resolved_session_id,
@@ -1994,6 +2007,10 @@ async def execute_parse_artifact(
     sc_votes = max(1, int(record.get("sc_votes") or 1))
     parsed_s2sql = record.get("parsed_s2sql")
     corrected_s2sql = record.get("corrected_s2sql")
+    raw_rule_corrections = _json_or_default(record.get("rule_corrections"), [])
+    if not isinstance(raw_rule_corrections, list):
+        raw_rule_corrections = []
+    rule_corrections = [str(item) for item in raw_rule_corrections if str(item).strip()]
     raw_score = record.get("sc_consensus_score")
     try:
         sc_consensus_score = float(raw_score) if raw_score is not None else None
@@ -2129,6 +2146,7 @@ async def execute_parse_artifact(
             "parsed_s2sql": parsed_s2sql,
             "corrected_s2sql": corrected_s2sql,
             "sc_consensus_score": sc_consensus_score,
+            "rule_corrections": rule_corrections,
             "physical_sql": physical_sql,
             "compiled_sql": physical_sql,
             "caliber_card": caliber_card,
@@ -2196,6 +2214,7 @@ async def execute_parse_artifact(
             "parsed_s2sql": parsed_s2sql,
             "corrected_s2sql": corrected_s2sql,
             "sc_consensus_score": sc_consensus_score,
+            "rule_corrections": rule_corrections,
             "physical_sql": physical_sql,
             "compiled_sql": physical_sql,
             "caliber_card": caliber_card,

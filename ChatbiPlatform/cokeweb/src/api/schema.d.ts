@@ -81,6 +81,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/query/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse Query Two Stage
+         * @description 两段式第一阶段：只解析并持久化候选 SQL/白盒口径，不执行数仓查询。
+         */
+        post: operations["parse_query_two_stage_api_v1_query_parse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/query/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute Query Two Stage
+         * @description 两段式第二阶段：凭 query_id + parse_id 校验归属后执行持久化安全物理 SQL。
+         */
+        post: operations["execute_query_two_stage_api_v1_query_execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/query/suggest-terms": {
         parameters: {
             query?: never;
@@ -1458,6 +1498,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/modelops/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memories
+         * @description 查询脱敏候选记忆列表（可按 PENDING / APPROVED / REJECTED 过滤）。
+         */
+        get: operations["list_memories_api_v1_modelops_memories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modelops/memories/{memory_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Memory
+         * @description 一键转正候选记忆写入 meta_few_shot 并热刷新 cokeai 内存索引。
+         */
+        post: operations["approve_memory_api_v1_modelops_memories__memory_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modelops/memories/{memory_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Memory
+         * @description 拒绝候选记忆（不写入 Few-Shot）。
+         */
+        post: operations["reject_memory_api_v1_modelops_memories__memory_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rag/versions": {
         parameters: {
             query?: never;
@@ -2105,6 +2205,16 @@ export interface components {
             /** Prompt Mode */
             prompt_mode: string;
             /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /**
              * Request Count
              * @default 0
              */
@@ -2434,6 +2544,10 @@ export interface components {
             force_model_version?: string | null;
             /** Routing Key */
             routing_key?: string | null;
+            /** Force Engine Mode */
+            force_engine_mode?: string | null;
+            /** Force Sc Votes */
+            force_sc_votes?: number | null;
         };
         /** AskResponse */
         AskResponse: {
@@ -2515,6 +2629,24 @@ export interface components {
              * @default false
              */
             cache_hit: boolean;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
+            /** Rule Corrections */
+            rule_corrections?: string[];
             /** Chart Spec */
             chart_spec?: {
                 [key: string]: unknown;
@@ -2614,6 +2746,22 @@ export interface components {
              * @default false
              */
             cache_hit: boolean;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
             /**
              * Model Version
              * @default base-27b
@@ -3725,6 +3873,22 @@ export interface components {
             model_version: string;
             /** Prompt Mode */
             prompt_mode: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
             /** Domain Id */
             domain_id?: string | null;
             /** Split */
@@ -3801,6 +3965,22 @@ export interface components {
             model_version: string;
             /** Prompt Mode */
             prompt_mode: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
             /** Domain Id */
             domain_id?: string | null;
             /** Split */
@@ -3869,10 +4049,170 @@ export interface components {
             model_version: string;
             /** @default FULL */
             prompt_mode: components["schemas"]["PromptMode"];
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
             /** Domain Id */
             domain_id?: string | null;
             /** @default EVAL */
             split: components["schemas"]["GoldenSplit"] | null;
+        };
+        /** ExecuteRequest */
+        ExecuteRequest: {
+            /** Query Id */
+            query_id: string;
+            /** Parse Id */
+            parse_id: string;
+        };
+        /** ExecuteResponse */
+        ExecuteResponse: {
+            /** Trace Id */
+            trace_id: string;
+            /** Query Id */
+            query_id: string;
+            /** Parse Id */
+            parse_id: string;
+            /**
+             * Status
+             * @default SUCCESS
+             */
+            status: string;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /**
+             * User Id
+             * @default
+             */
+            user_id: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Dsl */
+            dsl?: {
+                [key: string]: unknown;
+            } | null;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
+            /** Rule Corrections */
+            rule_corrections?: string[];
+            /** Physical Sql */
+            physical_sql?: string | null;
+            /** Compiled Sql */
+            compiled_sql?: string | null;
+            /** Caliber Card */
+            caliber_card?: {
+                [key: string]: unknown;
+            } | null;
+            /** Columns */
+            columns?: string[];
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Clarification Msg */
+            clarification_msg?: string | null;
+            /** Masked Columns */
+            masked_columns?: string[];
+            /** Chart Spec */
+            chart_spec?: {
+                [key: string]: unknown;
+            } | null;
+            /** Snapshot Id */
+            snapshot_id?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Turn Index */
+            turn_index?: number | null;
+            /** Intent Type */
+            intent_type?: string | null;
+            /** Change Notes */
+            change_notes?: string[];
+            /**
+             * Cache Hit
+             * @default false
+             */
+            cache_hit: boolean;
+            /**
+             * Analysis Mode
+             * @default SQL
+             */
+            analysis_mode: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Zero Result Diagnosis */
+            zero_result_diagnosis?: {
+                [key: string]: unknown;
+            } | null;
+            /** Degraded Pools */
+            degraded_pools?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Model Version
+             * @default base-27b
+             */
+            model_version: string;
+            /**
+             * Adapter Model Name
+             * @default base-27b
+             */
+            adapter_model_name: string;
+            /**
+             * Prompt Mode
+             * @default FULL
+             */
+            prompt_mode: string;
+            /**
+             * Prompt Tokens
+             * @default 0
+             */
+            prompt_tokens: number;
+            /**
+             * Completion Tokens
+             * @default 0
+             */
+            completion_tokens: number;
+            /**
+             * Llm Latency Ms
+             * @default 0
+             */
+            llm_latency_ms: number;
         };
         /** FavoriteCreateRequest */
         FavoriteCreateRequest: {
@@ -4896,6 +5236,16 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
             /** Route Id */
             route_id: string;
         };
@@ -4928,6 +5278,16 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
             /** Created At */
             created_at?: string | null;
             /** Updated At */
@@ -4950,6 +5310,79 @@ export interface components {
             is_enabled?: boolean | null;
             /** Description */
             description?: string | null;
+            /** Engine Mode */
+            engine_mode?: string | null;
+            /** Sc Votes */
+            sc_votes?: number | null;
+        };
+        /**
+         * ParseRequest
+         * @description 两段式第一阶段：只解析与产出候选 SQL，不执行数仓查询。
+         */
+        ParseRequest: {
+            /** Question */
+            question: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Force Engine Mode */
+            force_engine_mode?: ("DSL" | "S2SQL" | "AUTO") | null;
+            /** Force Model Version */
+            force_model_version?: string | null;
+            /** Force Sc Votes */
+            force_sc_votes?: number | null;
+            /** Routing Key */
+            routing_key?: string | null;
+        };
+        /** ParseResponse */
+        ParseResponse: {
+            /** Query Id */
+            query_id: string;
+            /** Parse Id */
+            parse_id: string;
+            /**
+             * Engine Mode
+             * @default DSL
+             */
+            engine_mode: string;
+            /** Status */
+            status: string;
+            /** Dsl */
+            dsl?: {
+                [key: string]: unknown;
+            } | null;
+            /** Parsed S2Sql */
+            parsed_s2sql?: string | null;
+            /** Corrected S2Sql */
+            corrected_s2sql?: string | null;
+            /** Physical Sql */
+            physical_sql?: string | null;
+            /** Sc Consensus Score */
+            sc_consensus_score?: number | null;
+            /** Rule Corrections */
+            rule_corrections?: string[];
+            /** Caliber Card */
+            caliber_card?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Sc Votes
+             * @default 1
+             */
+            sc_votes: number;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /**
+             * Intent Type
+             * @default NEW_QUERY
+             */
+            intent_type: string;
+            /** Change Notes */
+            change_notes?: string[];
         };
         /**
          * PromptMode
@@ -5789,6 +6222,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    parse_query_two_stage_api_v1_query_parse_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParseResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_query_two_stage_api_v1_query_execute_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecuteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9678,6 +10181,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memories_api_v1_modelops_memories_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_memory_api_v1_modelops_memories__memory_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_memory_api_v1_modelops_memories__memory_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

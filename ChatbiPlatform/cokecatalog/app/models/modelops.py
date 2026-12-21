@@ -198,8 +198,18 @@ class EvalRunRequest(BaseModel):
     run_name: str = ""
     model_version: str = "base-27b"
     prompt_mode: PromptMode = PromptMode.FULL
+    engine_mode: str = "DSL"
+    sc_votes: int = Field(default=1, ge=1, le=9)
     domain_id: str | None = None
     split: GoldenSplit | None = GoldenSplit.EVAL
+
+    @field_validator("engine_mode")
+    @classmethod
+    def _validate_engine_mode(cls, value: str) -> str:
+        mode = str(value or "DSL").strip().upper()
+        if mode not in {"DSL", "S2SQL", "AUTO"}:
+            raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+        return mode
 
 
 class EvalItemOut(BaseModel):
@@ -223,6 +233,11 @@ class EvalRunOut(BaseModel):
     run_name: str = ""
     model_version: str
     prompt_mode: str
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
+    parsed_s2sql: str | None = None
+    corrected_s2sql: str | None = None
+    sc_consensus_score: float | None = None
     domain_id: str | None = None
     split: str | None = None
     total_cases: int = 0
@@ -328,6 +343,8 @@ class ModelRouteOut(BaseModel):
 class AbMetricRow(BaseModel):
     model_version: str
     prompt_mode: str
+    engine_mode: str = "DSL"
+    sc_votes: int = 1
     request_count: int = 0
     success_count: int = 0
     success_rate: float = 0.0

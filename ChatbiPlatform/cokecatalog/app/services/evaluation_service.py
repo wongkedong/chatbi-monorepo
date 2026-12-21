@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 import uuid
@@ -423,11 +424,21 @@ def _json_value(value: Any) -> Any:
 
 
 def _row_to_eval_run(row: Any) -> dict[str, Any]:
+    raw_score = row.get("sc_consensus_score")
+    try:
+        score = float(raw_score) if raw_score is not None else None
+    except (TypeError, ValueError):
+        score = None
     return {
         "eval_id": str(row["eval_id"]),
         "run_name": str(row.get("run_name") or ""),
         "model_version": str(row.get("model_version") or "base-27b"),
         "prompt_mode": str(row.get("prompt_mode") or "FULL"),
+        "engine_mode": str(row.get("engine_mode") or "DSL"),
+        "sc_votes": int(row.get("sc_votes") or 1),
+        "parsed_s2sql": row.get("parsed_s2sql"),
+        "corrected_s2sql": row.get("corrected_s2sql"),
+        "sc_consensus_score": score,
         "domain_id": row.get("domain_id"),
         "split": row.get("split"),
         "total_cases": int(row.get("total_cases") or 0),
@@ -538,6 +549,15 @@ async def run_evaluation(
 
     eval_model_version = str(data.get("model_version") or "base-27b").strip() or "base-27b"
     eval_run_name = str(data.get("run_name") or "").strip()
+    eval_engine_mode = str(data.get("engine_mode") or "DSL").strip().upper() or "DSL"
+    if eval_engine_mode not in {"DSL", "S2SQL", "AUTO"}:
+        raise EvaluationValidationError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+    try:
+        eval_sc_votes = int(data.get("sc_votes") or 1)
+    except (TypeError, ValueError) as exc:
+        raise EvaluationValidationError("sc_votes 必须为 1~9 的整数") from exc
+    if eval_sc_votes < 1 or eval_sc_votes > 9:
+        raise EvaluationValidationError("sc_votes 必须为 1~9 的整数")
     eval_domain = (
         str(data.get("domain_id")).strip() if data.get("domain_id") not in (None, "") else None
     )
@@ -579,6 +599,20 @@ async def run_evaluation(
     items: list[dict[str, Any]] = []
     latencies: list[int] = []
     prompt_tokens_list: list[int] = []
+    run_parsed_s2sql: str | None = None
+    run_corrected_s2sql: str | None = None
+    run_sc_consensus_score: float | None = None
+
+    parse_fn = ai_client.parse_dsl
+    try:
+        parse_params = inspect.signature(parse_fn).parameters
+        accepts_kw = any(
+            item.kind == inspect.Parameter.VAR_KEYWORD
+            for item in parse_params.values()
+        )
+    except (TypeError, ValueError):
+        parse_params = {}
+        accepts_kw = True
 
     for case_row in case_rows:
         case_id = str(case_row["case_id"])
@@ -591,19 +625,33 @@ async def run_evaluation(
         error_message = ""
         started = time.perf_counter()
         try:
-            response = await ai_client.parse_dsl(
-                trace_id=f"eval-{eval_id}-{case_id[:8]}",
-                question=question,
-                top_k=15,
-                previous_dsl=previous_dsl if isinstance(previous_dsl, dict) else None,
-                force_model_version=eval_model_version,
-                routing_key=f"eval:{case_id}",
-            )
+            parse_kwargs: dict[str, Any] = {
+                "trace_id": f"eval-{eval_id}-{case_id[:8]}",
+                "question": question,
+                "top_k": 15,
+                "previous_dsl": previous_dsl if isinstance(previous_dsl, dict) else None,
+                "force_model_version": eval_model_version,
+                "routing_key": f"eval:{case_id}",
+            }
+            if accepts_kw or "engine_mode" in parse_params:
+                parse_kwargs["engine_mode"] = eval_engine_mode
+            if accepts_kw or "sc_votes" in parse_params:
+                parse_kwargs["sc_votes"] = eval_sc_votes
+            response = await parse_fn(**parse_kwargs)
             latency_ms = int((time.perf_counter() - started) * 1000)
             raw_predicted = response.get("dsl") or {}
             predicted_dsl = raw_predicted if isinstance(raw_predicted, dict) else {}
             prompt_tokens = int(response.get("prompt_tokens") or 0)
             completion_tokens = int(response.get("completion_tokens") or 0)
+            if run_parsed_s2sql is None and response.get("parsed_s2sql"):
+                run_parsed_s2sql = str(response.get("parsed_s2sql"))
+            if run_corrected_s2sql is None and response.get("corrected_s2sql"):
+                run_corrected_s2sql = str(response.get("corrected_s2sql"))
+            if run_sc_consensus_score is None and response.get("sc_consensus_score") is not None:
+                try:
+                    run_sc_consensus_score = float(response.get("sc_consensus_score"))
+                except (TypeError, ValueError):
+                    run_sc_consensus_score = None
         except Exception as exc:  # noqa: BLE001 - 单条失败记录明细，批次继续完成
             latency_ms = int((time.perf_counter() - started) * 1000)
             predicted_dsl = None
@@ -665,17 +713,24 @@ async def run_evaluation(
     try:
         run_row = conn.execute(
             "INSERT INTO ai_eval_run "
-            "(eval_id, run_name, model_version, prompt_mode, domain_id, split, "
+            "(eval_id, run_name, model_version, prompt_mode, engine_mode, sc_votes, "
+            " parsed_s2sql, corrected_s2sql, sc_consensus_score, "
+            " domain_id, split, "
             " total_cases, dsl_exact_match_count, dsl_equiv_count, sql_compile_pass_count, "
             " avg_latency_ms, avg_prompt_tokens, dsl_equiv_rate, sql_compile_pass_rate, "
             " created_by, finished_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now()) "
             "RETURNING *",
             (
                 eval_id,
                 eval_run_name,
                 eval_model_version,
                 resolved_prompt_mode,
+                eval_engine_mode,
+                eval_sc_votes,
+                run_parsed_s2sql,
+                run_corrected_s2sql,
+                run_sc_consensus_score,
                 eval_domain,
                 eval_split,
                 total_cases,

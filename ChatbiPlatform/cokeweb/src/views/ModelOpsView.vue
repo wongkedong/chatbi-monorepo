@@ -8,6 +8,7 @@ import type {
   AbMetricRow,
   AbMetricsResponse,
   DomainOut,
+  EngineMode,
   EvalItemOut,
   EvalRunDetailOut,
   EvalRunOut,
@@ -15,6 +16,7 @@ import type {
   GoldenCaseOut,
   GoldenSplit,
   GoldenStatus,
+  MemoryCandidate,
   ModelRouteCreate,
   ModelRouteOut,
   PromptMode,
@@ -23,12 +25,14 @@ import { showToast } from '@/composables/useToast'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: false })
 
-type ModelOpsTab = 'golden' | 'eval' | 'routes'
+type ModelOpsTab = 'golden' | 'eval' | 'routes' | 'memories'
 
 interface RouteDraft {
   display_name: string
   adapter_model_name: string
   prompt_mode: PromptMode
+  engine_mode: EngineMode
+  sc_votes: number
   traffic_weight: number
   domainText: string
   is_fallback: boolean
@@ -39,8 +43,9 @@ interface RouteDraft {
 const subTab = ref<ModelOpsTab>('golden')
 const tabOptions: Array<{ key: ModelOpsTab; label: string; desc: string }> = [
   { key: 'golden', label: '黄金标注集与语料导出', desc: '黄金集 CRUD、筛选与带 PII 清洗的微调 JSONL 导出' },
-  { key: 'eval', label: '离线回归评测与对比', desc: '批量回归评测、双批次 ECharts 对比与逐题 Diff' },
-  { key: 'routes', label: '模型路由与线上 AB 监控', desc: '多版本/LoRA 灰度路由热配置与 AB 指标聚合' },
+  { key: 'eval', label: '离线回归评测与对比', desc: '批量回归评测、按 model_version × engine_mode 双批次 ECharts 对比与逐题 Diff' },
+  { key: 'routes', label: '模型路由与线上 AB 监控', desc: '多版本/LoRA 灰度路由热配置、engine_mode/sc_votes 配置与 AB 指标聚合' },
+  { key: 'memories', label: '自动记忆审核箱（PENDING）', desc: '成功问答自动脱敏沉淀的 PENDING 候选记忆，支持查看 DSL/S2SQL 并一键转正为 Few-Shot' },
 ]
 
 function errorMessage(error: unknown): string {
@@ -287,6 +292,8 @@ const evalForm = reactive({
   run_name: '',
   model_version: 'base-27b',
   prompt_mode: 'FULL' as PromptMode,
+  engine_mode: 'DSL' as EngineMode,
+  sc_votes: 1,
   domain_id: '',
   split: 'EVAL' as GoldenSplit,
 })
@@ -329,6 +336,8 @@ async function submitEval(): Promise<void> {
       run_name: evalForm.run_name.trim(),
       model_version: version,
       prompt_mode: evalForm.prompt_mode,
+      engine_mode: evalForm.engine_mode,
+      sc_votes: evalForm.sc_votes,
       domain_id: evalForm.domain_id || null,
       split: evalForm.split,
     }
@@ -404,6 +413,8 @@ const newRoute = reactive({
   display_name: '',
   adapter_model_name: '',
   prompt_mode: 'FULL' as PromptMode,
+  engine_mode: 'DSL' as EngineMode,
+  sc_votes: 1,
   traffic_weight: 0,
   domainText: '',
   is_fallback: false,
@@ -419,10 +430,13 @@ const abDomain = ref('')
 const abRows = computed<AbMetricRow[]>(() => abMetrics.value?.rows || [])
 
 function routeToDraft(route: ModelRouteOut): RouteDraft {
+  const mode = String(route.engine_mode || 'DSL').toUpperCase()
   return {
     display_name: route.display_name || '',
     adapter_model_name: route.adapter_model_name || '',
     prompt_mode: (route.prompt_mode === 'COMPACT_LORA' ? 'COMPACT_LORA' : 'FULL') as PromptMode,
+    engine_mode: (mode === 'S2SQL' || mode === 'AUTO' ? mode : 'DSL') as EngineMode,
+    sc_votes: Math.max(1, Math.min(9, Number(route.sc_votes || 1))),
     traffic_weight: Number(route.traffic_weight || 0),
     domainText: (route.domain_pinning || []).join(', '),
     is_fallback: Boolean(route.is_fallback),
@@ -460,6 +474,8 @@ async function saveRoute(route: ModelRouteOut): Promise<void> {
       display_name: draft.display_name.trim(),
       adapter_model_name: draft.adapter_model_name.trim(),
       prompt_mode: draft.prompt_mode,
+      engine_mode: draft.engine_mode,
+      sc_votes: Math.max(1, Math.min(9, Math.round(Number(draft.sc_votes || 1)))),
       traffic_weight: Math.max(0, Math.min(100, Math.round(Number(draft.traffic_weight || 0)))),
       domain_pinning: splitTags(draft.domainText),
       is_fallback: draft.is_fallback,
@@ -493,6 +509,8 @@ function openCreateRoute(): void {
   newRoute.display_name = ''
   newRoute.adapter_model_name = ''
   newRoute.prompt_mode = 'FULL'
+  newRoute.engine_mode = 'DSL'
+  newRoute.sc_votes = 1
   newRoute.traffic_weight = 0
   newRoute.domainText = ''
   newRoute.is_fallback = false
@@ -515,6 +533,8 @@ async function submitCreateRoute(): Promise<void> {
       display_name: displayName,
       adapter_model_name: adapterName,
       prompt_mode: newRoute.prompt_mode,
+      engine_mode: newRoute.engine_mode,
+      sc_votes: Math.max(1, Math.min(9, Math.round(Number(newRoute.sc_votes || 1)))),
       traffic_weight: Math.max(0, Math.min(100, Math.round(Number(newRoute.traffic_weight || 0)))),
       domain_pinning: splitTags(newRoute.domainText),
       is_fallback: newRoute.is_fallback,
@@ -546,6 +566,55 @@ async function loadAbMetrics(): Promise<void> {
   }
 }
 
+/* ----------------------------- Tab 4：自动记忆审核箱（PENDING） ----------------------------- */
+
+const memories = ref<MemoryCandidate[]>([])
+const memoriesLoading = ref(false)
+const memoryStatus = ref<'PENDING' | 'APPROVED' | 'REJECTED' | ''>('PENDING')
+const memoryReviewingId = ref('')
+
+async function loadMemories(): Promise<void> {
+  memoriesLoading.value = true
+  try {
+    memories.value = await api.listMemories({
+      status: memoryStatus.value || undefined,
+      limit: 100,
+    })
+  } catch (error) {
+    showToast(`加载自动记忆审核箱失败：${errorMessage(error)}`, 'error')
+  } finally {
+    memoriesLoading.value = false
+  }
+}
+
+async function approveMemoryItem(item: MemoryCandidate): Promise<void> {
+  if (memoryReviewingId.value) return
+  memoryReviewingId.value = item.memory_id
+  try {
+    await api.approveMemory(item.memory_id)
+    showToast(`候选记忆已转正为 Few-Shot（engine_mode=${item.engine_mode}）`)
+    await loadMemories()
+  } catch (error) {
+    showToast(`转正候选记忆失败：${errorMessage(error)}`, 'error')
+  } finally {
+    memoryReviewingId.value = ''
+  }
+}
+
+async function rejectMemoryItem(item: MemoryCandidate): Promise<void> {
+  if (memoryReviewingId.value) return
+  memoryReviewingId.value = item.memory_id
+  try {
+    await api.rejectMemory(item.memory_id)
+    showToast('已忽略该候选记忆')
+    await loadMemories()
+  } catch (error) {
+    showToast(`忽略候选记忆失败：${errorMessage(error)}`, 'error')
+  } finally {
+    memoryReviewingId.value = ''
+  }
+}
+
 /* ----------------------------- ECharts 图表 ----------------------------- */
 
 const compareChartRef = ref<HTMLDivElement | null>(null)
@@ -572,7 +641,10 @@ async function renderCompareChart(): Promise<void> {
   }
   if (!compareChart) compareChart = echarts.init(container)
   const runs = compareRuns.value.slice(0, 2)
-  const labels = runs.map((run, index) => run.run_name || `${run.model_version}-${index + 1}`)
+  const labels = runs.map((run, index) => {
+    const name = run.run_name || `${run.model_version}-${index + 1}`
+    return `${name}（${run.model_version} × ${run.engine_mode || 'DSL'}）`
+  })
   const option: EChartsOption = {
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: { top: 0, textStyle: { color: '#475569', fontSize: 11 } },
@@ -600,7 +672,7 @@ async function renderCompareChart(): Promise<void> {
     ],
     series: [
       {
-        name: '语义等价率(%)',
+        name: '语义等价率 / 准确率(%)',
         type: 'bar',
         yAxisIndex: 0,
         barMaxWidth: 24,
@@ -641,7 +713,10 @@ async function renderAbCharts(): Promise<void> {
   await nextTick()
   if (subTab.value !== 'routes') return
   const rows = abRows.value
-  const labels = rows.map((row) => `${row.model_version} / ${row.prompt_mode}`)
+  const labels = rows.map(
+    (row) =>
+      `${row.model_version} × ${row.engine_mode || 'DSL'} · ${row.prompt_mode} · ${row.sc_votes || 1}x`,
+  )
 
   const distContainer = abDistChartRef.value
   if (distContainer) {
@@ -657,7 +732,7 @@ async function renderAbCharts(): Promise<void> {
           center: ['50%', '45%'],
           label: { formatter: '{b}\n{c} 次', fontSize: 10, color: '#475569' },
           data: rows.map((row) => ({
-            name: `${row.model_version} / ${row.prompt_mode}`,
+            name: `${row.model_version} × ${row.engine_mode || 'DSL'} · ${row.prompt_mode} · ${row.sc_votes || 1}x`,
             value: Number(row.request_count || 0),
           })),
         },
@@ -673,7 +748,7 @@ async function renderAbCharts(): Promise<void> {
     const perfOption: EChartsOption = {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: '#475569', fontSize: 11 } },
-      grid: { left: 52, right: 58, top: 42, bottom: 42 },
+      grid: { left: 52, right: 64, top: 42, bottom: 54 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -688,8 +763,8 @@ async function renderAbCharts(): Promise<void> {
         },
         {
           type: 'value',
-          name: 'Token节省率(%)',
-          axisLabel: { formatter: '{value}%', color: '#64748b', fontSize: 10 },
+          name: '平均 Token',
+          axisLabel: { color: '#64748b', fontSize: 10 },
           splitLine: { show: false },
         },
       ],
@@ -698,17 +773,25 @@ async function renderAbCharts(): Promise<void> {
           name: 'P95延迟(ms)',
           type: 'bar',
           yAxisIndex: 0,
-          barMaxWidth: 32,
+          barMaxWidth: 24,
           itemStyle: { color: '#f59e0b' },
           data: rows.map((row) => Number(row.p95_latency_ms || 0)),
         },
         {
-          name: 'Token节省率(%)',
-          type: 'line',
+          name: '平均 Prompt Token',
+          type: 'bar',
           yAxisIndex: 1,
-          smooth: true,
-          itemStyle: { color: '#10b981' },
-          data: rows.map((row) => Number((Number(row.prompt_token_saving_rate || 0) * 100).toFixed(2))),
+          barMaxWidth: 24,
+          itemStyle: { color: '#3b82f6' },
+          data: rows.map((row) => Number(row.avg_prompt_tokens || 0)),
+        },
+        {
+          name: '平均 Completion Token',
+          type: 'bar',
+          yAxisIndex: 1,
+          barMaxWidth: 24,
+          itemStyle: { color: '#8b5cf6' },
+          data: rows.map((row) => Number(row.avg_completion_tokens || 0)),
         },
       ],
     }
@@ -729,6 +812,7 @@ async function refreshAll(): Promise<void> {
   await loadEvalRuns()
   await loadRoutes()
   await loadAbMetrics()
+  await loadMemories()
   await nextTick()
   if (subTab.value === 'eval') await renderCompareChart()
   if (subTab.value === 'routes') await renderAbCharts()
@@ -746,6 +830,8 @@ watch(subTab, async (tab) => {
     await loadRoutes()
     await loadAbMetrics()
     await renderAbCharts()
+  } else if (tab === 'memories') {
+    await loadMemories()
   } else {
     await loadGoldenCases()
   }
@@ -920,7 +1006,7 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
     <div v-if="subTab === 'eval'" class="space-y-4">
       <form class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" @submit.prevent="submitEval">
         <div class="mb-3 text-sm font-semibold text-slate-800">发起回归评测</div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <label class="text-xs text-slate-600">
             <span class="mb-1 block font-medium">批次名称</span>
             <input v-model="evalForm.run_name" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs" placeholder="如 lora-eval-v1" />
@@ -946,6 +1032,22 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
             </select>
           </label>
           <label class="text-xs text-slate-600">
+            <span class="mb-1 block font-medium">引擎策略</span>
+            <select v-model="evalForm.engine_mode" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
+              <option value="DSL">DSL</option>
+              <option value="S2SQL">S2SQL</option>
+              <option value="AUTO">AUTO</option>
+            </select>
+          </label>
+          <label class="text-xs text-slate-600">
+            <span class="mb-1 block font-medium">自洽投票</span>
+            <select v-model.number="evalForm.sc_votes" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
+              <option :value="1">1x（关闭）</option>
+              <option :value="3">3x（OnePassSC）</option>
+              <option :value="5">5x</option>
+            </select>
+          </label>
+          <label class="text-xs text-slate-600">
             <span class="mb-1 block font-medium">业务域（可选）</span>
             <select v-model="evalForm.domain_id" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
               <option value="">全部业务域</option>
@@ -961,7 +1063,7 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
           </label>
         </div>
         <div class="mt-3 flex items-center justify-end gap-2">
-          <span class="text-[11px] text-slate-400">模型版本含 lora 时自动切换 COMPACT_LORA，评测结果落库 ai_eval_run / ai_eval_item。</span>
+          <span class="text-[11px] text-slate-400">评测按 model_version × engine_mode × sc_votes 落库 ai_eval_run / ai_eval_item，模型版本含 lora 时自动切换 COMPACT_LORA。</span>
           <button
             type="submit"
             class="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
@@ -975,8 +1077,8 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
       <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <span class="text-sm font-semibold text-slate-800">双批次并排对比</span>
-            <span class="ml-2 text-xs text-slate-400">在下方列表勾选两个评测批次查看 ECharts 柱状图对比</span>
+            <span class="text-sm font-semibold text-slate-800">双批次并排对比（model_version × engine_mode）</span>
+            <span class="ml-2 text-xs text-slate-400">在下方列表勾选两个评测批次查看准确率、SQL 编译通过率、延迟与平均 Token 的 ECharts 对比</span>
           </div>
           <span class="text-[11px] text-slate-500">已选 {{ selectedEvalIds.length }}/2</span>
         </div>
@@ -1014,6 +1116,7 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
                   <span class="text-sm font-semibold text-slate-800">{{ run.run_name || '未命名评测批次' }}</span>
                   <span class="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700">{{ run.model_version }}</span>
                   <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600">{{ run.prompt_mode }}</span>
+                  <span class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">{{ run.engine_mode || 'DSL' }} · {{ run.sc_votes || 1 }}x</span>
                   <span class="text-[11px] text-slate-400">{{ formatTime(run.created_at) }}</span>
                 </span>
                 <span class="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-600">
@@ -1141,6 +1244,22 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
                 </select>
               </label>
               <label class="text-xs text-slate-600">
+                <span class="mb-1 block font-medium">引擎策略 engine_mode</span>
+                <select v-model="routeEdits[route.route_id].engine_mode" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs">
+                  <option value="DSL">DSL</option>
+                  <option value="S2SQL">S2SQL</option>
+                  <option value="AUTO">AUTO</option>
+                </select>
+              </label>
+              <label class="text-xs text-slate-600">
+                <span class="mb-1 block font-medium">自洽投票 sc_votes</span>
+                <select v-model.number="routeEdits[route.route_id].sc_votes" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs">
+                  <option :value="1">1x（关闭）</option>
+                  <option :value="3">3x（OnePassSC 默认）</option>
+                  <option :value="5">5x</option>
+                </select>
+              </label>
+              <label class="text-xs text-slate-600">
                 <span class="mb-1 block font-medium">业务域绑定（逗号分隔）</span>
                 <input v-model="routeEdits[route.route_id].domainText" class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs" placeholder="如 dom_limit, dom_credit_risk" />
               </label>
@@ -1180,8 +1299,8 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
       <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div class="mb-3 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <div class="text-sm font-semibold text-slate-800">线上 AB 指标聚合</div>
-            <div class="mt-0.5 text-[11px] text-slate-400">分组统计请求量、成功率、点赞率、P50/P95 延迟与相对基座 Token 节省率</div>
+            <div class="text-sm font-semibold text-slate-800">线上 AB 指标聚合（model_version × engine_mode）</div>
+            <div class="mt-0.5 text-[11px] text-slate-400">按模型版本 × 引擎策略 × Prompt 模式 × 投票路数分组统计请求量、成功率、点赞率、P95 延迟与平均 Token 消耗</div>
           </div>
           <div class="flex flex-wrap items-end gap-2">
             <label class="text-xs text-slate-600">
@@ -1213,11 +1332,12 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <div
               v-for="row in abRows"
-              :key="`${row.model_version}-${row.prompt_mode}`"
+              :key="`${row.model_version}-${row.engine_mode || 'DSL'}-${row.prompt_mode}-${row.sc_votes || 1}`"
               class="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
             >
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm font-semibold text-slate-900">{{ row.model_version }}</span>
+                <span class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">{{ row.engine_mode || 'DSL' }} · {{ row.sc_votes || 1 }}x</span>
                 <span class="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600">{{ row.prompt_mode }}</span>
               </div>
               <div class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
@@ -1238,11 +1358,123 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
               <div ref="abDistChartRef" class="h-64 w-full" />
             </div>
             <div class="rounded-xl border border-slate-200 p-3">
-              <div class="mb-2 text-xs font-semibold text-slate-700">P95 延迟与 Token 节省率</div>
+              <div class="mb-2 text-xs font-semibold text-slate-700">P95 延迟与平均 Token 消耗</div>
               <div ref="abPerfChartRef" class="h-64 w-full" />
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Tab 4：自动记忆审核箱（PENDING） -->
+    <div v-if="subTab === 'memories'" class="space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div>
+          <div class="text-sm font-semibold text-slate-800">自动记忆审核箱（PENDING）</div>
+          <div class="mt-1 text-[11px] text-slate-400">
+            线上成功问答经 PII 脱敏后自动沉淀为 PENDING 候选记忆；审核通过后一键转正写入 meta_few_shot 并热刷新 cokeai 召回索引。
+          </div>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="text-xs text-slate-600">
+            <span class="mb-1 block font-medium">状态筛选</span>
+            <select v-model="memoryStatus" class="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs" @change="loadMemories">
+              <option value="PENDING">PENDING</option>
+              <option value="APPROVED">APPROVED</option>
+              <option value="REJECTED">REJECTED</option>
+              <option value="">全部</option>
+            </select>
+          </label>
+          <button
+            class="rounded-lg bg-slate-800 px-3 py-2 text-xs font-medium text-white hover:bg-slate-900 disabled:opacity-60"
+            :disabled="memoriesLoading"
+            @click="loadMemories"
+          >
+            {{ memoriesLoading ? '加载中…' : '刷新收件箱' }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="memoriesLoading" class="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-400">
+        加载候选记忆收件箱中…
+      </div>
+      <div v-else-if="!memories.length" class="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-400">
+        当前筛选条件下暂无候选记忆，线上成功问答将自动脱敏沉淀至此。
+      </div>
+      <div v-else class="space-y-3">
+        <article
+          v-for="item in memories"
+          :key="item.memory_id"
+          class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+        >
+          <div class="flex flex-col justify-between gap-3 lg:flex-row lg:items-start">
+            <div class="min-w-0 flex-1 space-y-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span
+                  class="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                  :class="
+                    item.status === 'PENDING'
+                      ? 'border-amber-200 bg-amber-50 text-amber-700'
+                      : item.status === 'APPROVED'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-slate-50 text-slate-500'
+                  "
+                >
+                  {{ item.status }}
+                </span>
+                <span class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
+                  {{ item.engine_mode || 'DSL' }}
+                </span>
+                <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600">
+                  {{ item.domain_id || 'dom_product' }}
+                </span>
+                <span class="text-[11px] text-slate-400">{{ formatTime(item.created_at) }}</span>
+                <span class="font-mono text-[10px] text-slate-400">{{ String(item.memory_id).slice(0, 8) }}</span>
+              </div>
+              <div class="text-sm font-medium text-slate-800">{{ item.question }}</div>
+              <div v-if="item.schema_summary" class="text-[11px] text-slate-500">
+                {{ item.schema_summary }}
+              </div>
+              <details class="text-xs text-slate-500">
+                <summary class="cursor-pointer select-none text-blue-600">查看脱敏 DSL / S2SQL</summary>
+                <div class="mt-2 grid grid-cols-1 gap-2 lg:grid-cols-2">
+                  <div class="min-w-0">
+                    <div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">DSL</div>
+                    <pre class="custom-scrollbar max-h-56 overflow-auto rounded-xl bg-slate-900 p-3 text-[11px] leading-relaxed text-emerald-200">{{ item.dsl_json ? JSON.stringify(item.dsl_json, null, 2) : '暂无 DSL' }}</pre>
+                  </div>
+                  <div class="min-w-0">
+                    <div class="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">S2SQL</div>
+                    <pre class="custom-scrollbar max-h-56 overflow-auto rounded-xl bg-slate-900 p-3 text-[11px] leading-relaxed text-sky-100">{{ item.s2sql || '暂无 S2SQL（DSL 模式）' }}</pre>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                v-if="item.status === 'PENDING'"
+                class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                :disabled="memoryReviewingId === item.memory_id"
+                @click="approveMemoryItem(item)"
+              >
+                {{ memoryReviewingId === item.memory_id ? '处理中…' : '转正为 Few-Shot' }}
+              </button>
+              <button
+                v-if="item.status === 'PENDING'"
+                class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                :disabled="memoryReviewingId === item.memory_id"
+                @click="rejectMemoryItem(item)"
+              >
+                忽略
+              </button>
+              <span v-if="item.status === 'APPROVED'" class="text-[11px] font-medium text-emerald-700">
+                已转正{{ item.reviewed_by ? ` · ${item.reviewed_by}` : '' }}
+              </span>
+              <span v-if="item.status === 'REJECTED'" class="text-[11px] font-medium text-slate-400">
+                已忽略{{ item.reviewed_by ? ` · ${item.reviewed_by}` : '' }}
+              </span>
+            </div>
+          </div>
+        </article>
       </div>
     </div>
 
@@ -1376,6 +1608,22 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
             <select v-model="newRoute.prompt_mode" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
               <option value="FULL">FULL</option>
               <option value="COMPACT_LORA">COMPACT_LORA</option>
+            </select>
+          </label>
+          <label class="text-xs text-slate-600">
+            <span class="mb-1 block font-medium">引擎策略 engine_mode</span>
+            <select v-model="newRoute.engine_mode" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
+              <option value="DSL">DSL</option>
+              <option value="S2SQL">S2SQL</option>
+              <option value="AUTO">AUTO</option>
+            </select>
+          </label>
+          <label class="text-xs text-slate-600">
+            <span class="mb-1 block font-medium">自洽投票 sc_votes</span>
+            <select v-model.number="newRoute.sc_votes" class="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs">
+              <option :value="1">1x（关闭）</option>
+              <option :value="3">3x（OnePassSC）</option>
+              <option :value="5">5x</option>
             </select>
           </label>
           <label class="text-xs text-slate-600">

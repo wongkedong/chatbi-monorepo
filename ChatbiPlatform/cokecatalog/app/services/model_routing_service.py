@@ -413,7 +413,7 @@ def get_ab_metrics(
     conn = get_meta_conn()
     try:
         rows = conn.execute(
-            "SELECT model_version, prompt_mode, status, duration_ms, "
+            "SELECT model_version, prompt_mode, engine_mode, sc_votes, status, duration_ms, "
             " prompt_tokens, completion_tokens, user_feedback "
             "FROM query_audit_log WHERE " + " AND ".join(clauses),
             params,
@@ -421,11 +421,16 @@ def get_ab_metrics(
     finally:
         conn.close()
 
-    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    groups: dict[tuple[str, str, str, int], dict[str, Any]] = {}
     for row in rows:
         model_version = str(row.get("model_version") or "base-27b")
         prompt_mode = str(row.get("prompt_mode") or "FULL").upper()
-        key = (model_version, prompt_mode)
+        engine_mode = str(row.get("engine_mode") or "DSL").strip().upper() or "DSL"
+        try:
+            sc_votes = max(1, int(row.get("sc_votes") or 1))
+        except (TypeError, ValueError):
+            sc_votes = 1
+        key = (model_version, prompt_mode, engine_mode, sc_votes)
         bucket = groups.setdefault(
             key,
             {
@@ -454,8 +459,8 @@ def get_ab_metrics(
                 bucket["like_count"] += 1
 
     metric_rows: list[dict[str, Any]] = []
-    for (model_version, prompt_mode) in sorted(groups.keys()):
-        bucket = groups[(model_version, prompt_mode)]
+    for (model_version, prompt_mode, engine_mode, sc_votes) in sorted(groups.keys()):
+        bucket = groups[(model_version, prompt_mode, engine_mode, sc_votes)]
         request_count = int(bucket["request_count"])
         success_count = int(bucket["success_count"])
         feedback_total = int(bucket["feedback_total"])
@@ -467,6 +472,8 @@ def get_ab_metrics(
             {
                 "model_version": model_version,
                 "prompt_mode": prompt_mode,
+                "engine_mode": engine_mode,
+                "sc_votes": sc_votes,
                 "request_count": request_count,
                 "success_count": success_count,
                 "success_rate": round(success_count / request_count, 6)

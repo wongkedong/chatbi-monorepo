@@ -95,6 +95,8 @@ import type {
   MasterValueSyncResult,
   MappingOverviewRecord,
   MappingOverviewQuery,
+  MemoryCandidate,
+  MemoryReviewResponse,
   SessionBatchRequestPayload,
   SessionBatchResponse,
   SessionListParams,
@@ -706,6 +708,23 @@ export const api = {
         days: params?.days,
         domain_id: params?.domain_id,
       }),
+    ),
+  listMemories: (params?: { status?: string; limit?: number }) =>
+    apiRequest<MemoryCandidate[]>(
+      withQuery('/api/v1/modelops/memories', {
+        status: params?.status,
+        limit: params?.limit,
+      }),
+    ),
+  approveMemory: (memoryId: string) =>
+    apiRequest<MemoryReviewResponse>(
+      `/api/v1/modelops/memories/${encodeURIComponent(memoryId)}/approve`,
+      { method: 'POST' },
+    ),
+  rejectMemory: (memoryId: string) =>
+    apiRequest<MemoryReviewResponse>(
+      `/api/v1/modelops/memories/${encodeURIComponent(memoryId)}/reject`,
+      { method: 'POST' },
     ),
 
   /* ----------------------------- Phase 6B：RAG 索引与召回治理 ----------------------------- */

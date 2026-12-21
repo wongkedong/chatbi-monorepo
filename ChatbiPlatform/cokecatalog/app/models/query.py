@@ -78,6 +78,7 @@ class ParseResponse(BaseModel):
     corrected_s2sql: str | None = None
     physical_sql: str | None = None
     sc_consensus_score: float | None = None
+    rule_corrections: list[str] = Field(default_factory=list)
     caliber_card: dict[str, Any] | None = None
     sc_votes: int = 1
     session_id: str | None = None
@@ -104,6 +105,7 @@ class ExecuteResponse(BaseModel):
     parsed_s2sql: str | None = None
     corrected_s2sql: str | None = None
     sc_consensus_score: float | None = None
+    rule_corrections: list[str] = Field(default_factory=list)
     physical_sql: str | None = None
     compiled_sql: str | None = None
     caliber_card: dict[str, Any] | None = None

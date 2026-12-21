@@ -229,6 +229,12 @@ export interface StreamResultPayload {
   intent_type?: string
   change_notes?: string[]
   masked_columns?: string[]
+  corrected_s2sql?: string | null
+  parsed_s2sql?: string | null
+  sc_consensus_score?: number | null
+  rule_corrections?: string[]
+  engine_mode?: string
+  sc_votes?: number
   cache_hit?: boolean
   chart_spec?: ChartSpec | null
   analysis_mode?: string
@@ -245,6 +251,8 @@ export interface StreamDonePayload {
   exec_status: string
   session_id?: string | null
   turn_index?: number | null
+  engine_mode?: string
+  sc_votes?: number
 }
 
 export interface StreamErrorPayload {
@@ -270,15 +278,27 @@ export interface AskStreamHandlers {
   onError?: (payload: StreamErrorPayload) => void
 }
 
-/** 调用 cokecatalog SSE 流式问数接口（支持多轮 session_id）。 */
+export interface AskStreamOptions {
+  force_engine_mode?: 'DSL' | 'S2SQL' | 'AUTO' | null
+  force_sc_votes?: number | null
+}
+
+/** 调用 cokecatalog SSE 流式问数接口（支持多轮 session_id 与 Phase 8 双引擎调试开关）。 */
 export function askStream(
   question: string,
   handlers: AskStreamHandlers,
   signal?: AbortSignal,
   sessionId?: string | null,
+  options?: AskStreamOptions,
 ): Promise<void> {
   const payload: Record<string, unknown> = { question }
   if (sessionId) payload.session_id = sessionId
+  if (options?.force_engine_mode) {
+    payload.force_engine_mode = options.force_engine_mode
+  }
+  if (options?.force_sc_votes !== undefined && options?.force_sc_votes !== null) {
+    payload.force_sc_votes = options.force_sc_votes
+  }
   return streamSSE({
     url: '/api/v1/query/ask/stream',
     payload,

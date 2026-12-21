@@ -32,6 +32,12 @@ const props = withDefaults(
     debugSql?: string | null
     maskedColumns?: string[]
     executionSteps?: ExecutionStep[]
+    engineMode?: string
+    scVotes?: number
+    parsedS2sql?: string | null
+    correctedS2sql?: string | null
+    scConsensusScore?: number | null
+    ruleCorrections?: string[]
   }>(),
   {
     durationMs: null,
@@ -42,6 +48,12 @@ const props = withDefaults(
     debugSql: '',
     maskedColumns: () => [],
     executionSteps: () => [],
+    engineMode: 'DSL',
+    scVotes: 1,
+    parsedS2sql: null,
+    correctedS2sql: null,
+    scConsensusScore: null,
+    ruleCorrections: () => [],
   },
 )
 
@@ -112,7 +124,33 @@ const FORMULA_HINTS: Record<string, string> = {
 
 const editTarget = ref<EditTarget>(null)
 const expertOpen = ref(false)
+const expertTab = ref<'classic' | 'evolution'>('classic')
 const draftError = ref('')
+const s2sqlEvolutionActive = computed(
+  () =>
+    String(props.engineMode || '').toUpperCase() === 'S2SQL' ||
+    Boolean(props.parsedS2sql || props.correctedS2sql) ||
+    props.scConsensusScore !== null && props.scConsensusScore !== undefined,
+)
+const consensusVotesText = computed(() => {
+  const score = props.scConsensusScore
+  if (score === null || score === undefined || Number.isNaN(Number(score))) return ''
+  const total = Math.max(1, Number(props.scVotes || 1))
+  const votes = Math.max(0, Math.min(total, Math.round(Number(score) * total)))
+  return `${votes}/${total} 共识`
+})
+const consensusPercentText = computed(() => {
+  const score = props.scConsensusScore
+  if (score === null || score === undefined || Number.isNaN(Number(score))) return ''
+  return `${Math.round(Number(score) * 100)}%`
+})
+watch(
+  () => [props.engineMode, props.parsedS2sql, props.correctedS2sql, props.scConsensusScore],
+  () => {
+    if (s2sqlEvolutionActive.value) expertTab.value = 'evolution'
+  },
+  { immediate: true },
+)
 const editValues = reactive<Record<number, string>>({})
 const timeStart = ref('')
 const timeEnd = ref('')
@@ -994,6 +1032,59 @@ async function copyText(text: string | null | undefined, label: string): Promise
       </button>
 
       <div v-if="expertOpen" class="mt-2.5 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition"
+              :class="
+                expertTab === 'classic'
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              "
+              @click="expertTab = 'classic'"
+            >
+              SQL / JSON DSL
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition"
+              :class="
+                expertTab === 'evolution'
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-800'
+              "
+              @click="expertTab = 'evolution'"
+            >
+              SQL 演化链路
+              <span
+                v-if="s2sqlEvolutionActive"
+                class="rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700"
+              >
+                {{ props.engineMode }}
+              </span>
+            </button>
+          </div>
+          <div v-if="s2sqlEvolutionActive" class="flex flex-wrap items-center gap-1.5">
+            <span
+              class="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+            >
+              OnePassSC 共识度 · {{ consensusVotesText || '—' }}
+            </span>
+            <span
+              v-if="consensusPercentText"
+              class="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-500"
+            >
+              {{ consensusPercentText }}
+            </span>
+            <span
+              class="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-500"
+            >
+              引擎 {{ props.engineMode || 'DSL' }} · 投票 {{ props.scVotes || 1 }}x
+            </span>
+          </div>
+        </div>
+
         <div
           v-if="props.executionSteps.length"
           class="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
@@ -1016,7 +1107,7 @@ async function copyText(text: string | null | undefined, label: string): Promise
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div v-if="expertTab === 'classic'" class="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <div class="min-w-0">
             <div class="mb-1.5 flex items-center justify-between gap-2">
               <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
@@ -1052,6 +1143,91 @@ async function copyText(text: string | null | undefined, label: string): Promise
             <pre
               class="custom-scrollbar max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 text-xs leading-relaxed text-emerald-200"
             >{{ formatJson(props.dsl) || '暂无 DSL' }}</pre>
+          </div>
+        </div>
+
+        <div v-else class="space-y-2.5">
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-[11px] text-indigo-800"
+          >
+            <span class="font-semibold">SQL 演化链路</span>
+            <span class="font-mono text-[10px] text-slate-500">
+              1. 原始 S2SQL → 2. 规则修正 S2SQL → 3. 最终物理执行 SQL（含内层本体 CTE）
+            </span>
+          </div>
+          <div class="grid grid-cols-1 gap-3 xl:grid-cols-3">
+            <div class="min-w-0">
+              <div class="mb-1.5 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  1. 原始 S2SQL
+                </span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500 transition hover:text-blue-700"
+                  @click="copyText(props.parsedS2sql, '原始 S2SQL')"
+                >
+                  <Copy class="h-3 w-3" />
+                  复制
+                </button>
+              </div>
+              <pre
+                class="custom-scrollbar max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 text-xs leading-relaxed text-sky-100"
+              >{{ props.parsedS2sql || '当前未产出原始 S2SQL（默认 DSL 路由或解析失败）' }}</pre>
+            </div>
+            <div class="min-w-0">
+              <div class="mb-1.5 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  2. 规则修正 S2SQL
+                </span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500 transition hover:text-blue-700"
+                  @click="copyText(props.correctedS2sql, '规则修正 S2SQL')"
+                >
+                  <Copy class="h-3 w-3" />
+                  复制
+                </button>
+              </div>
+              <div class="mb-1.5 flex flex-wrap items-center gap-1">
+                <span
+                  v-if="props.ruleCorrections.length"
+                  class="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700"
+                >
+                  rule_corrections · {{ props.ruleCorrections.length }}
+                </span>
+                <span
+                  v-for="(correction, idx) in props.ruleCorrections"
+                  :key="idx"
+                  class="rounded-md border border-amber-200 bg-amber-50/70 px-1.5 py-0.5 text-[10px] text-amber-700"
+                >
+                  {{ correction }}
+                </span>
+                <span v-if="!props.ruleCorrections.length" class="text-[10px] text-slate-400">
+                  无需规则修正
+                </span>
+              </div>
+              <pre
+                class="custom-scrollbar max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 text-xs leading-relaxed text-amber-100"
+              >{{ props.correctedS2sql || '当前未产出规则修正 S2SQL' }}</pre>
+            </div>
+            <div class="min-w-0">
+              <div class="mb-1.5 flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  3. 最终物理执行 SQL（含内层本体 CTE）
+                </span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500 transition hover:text-blue-700"
+                  @click="copyText(props.debugSql, '最终物理 SQL')"
+                >
+                  <Copy class="h-3 w-3" />
+                  复制
+                </button>
+              </div>
+              <pre
+                class="custom-scrollbar max-h-72 overflow-auto rounded-xl bg-slate-900 p-3 text-xs leading-relaxed text-slate-100"
+              >{{ props.debugSql || '暂无物理执行 SQL' }}</pre>
+            </div>
           </div>
         </div>
       </div>

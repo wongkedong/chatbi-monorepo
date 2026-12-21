@@ -22,6 +22,7 @@ import {
   createInitialExecutionSteps,
   finalizeExecutionSteps,
   rerunDsl,
+  type AskStreamOptions,
   type StreamClarifyPayload,
   type StreamDisambiguatePayload,
   type StreamDonePayload,
@@ -164,6 +165,9 @@ interface ChatMessage {
 
 const messages = ref<ChatMessage[]>([])
 const questionInput = ref('')
+const adminEngineMode = ref<'DEFAULT' | 'DSL' | 'S2SQL'>('DEFAULT')
+const adminScVotes = ref<'DEFAULT' | '1' | '3'>('DEFAULT')
+const isAdmin = computed(() => userStore.isAdmin)
 const asking = ref(false)
 const activeController = ref<AbortController | null>(null)
 const messagesArea = ref<HTMLElement | null>(null)
@@ -562,6 +566,13 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
   activeController.value = controller
   asking.value = true
   scrollToBottom()
+  const streamOptions: AskStreamOptions = {}
+  if (isAdmin.value && adminEngineMode.value !== 'DEFAULT') {
+    streamOptions.force_engine_mode = adminEngineMode.value
+  }
+  if (isAdmin.value && adminScVotes.value !== 'DEFAULT') {
+    streamOptions.force_sc_votes = Number(adminScVotes.value)
+  }
 
   try {
     await askStream(
@@ -667,6 +678,7 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
       },
       controller.signal,
       activeSessionId,
+      streamOptions,
     )
     if (current.status === 'streaming') {
       current.status = 'done'
@@ -1366,6 +1378,12 @@ onUnmounted(() => {
                 :rerunning="msg.rerunning"
                 :cache-hit="Boolean(msg.result.cache_hit)"
                 :debug-sql="msg.result.debug_sql"
+                :engine-mode="msg.result.engine_mode || 'DSL'"
+                :sc-votes="msg.result.sc_votes ?? 1"
+                :parsed-s2sql="msg.result.parsed_s2sql ?? null"
+                :corrected-s2sql="msg.result.corrected_s2sql ?? null"
+                :sc-consensus-score="msg.result.sc_consensus_score ?? null"
+                :rule-corrections="msg.result.rule_corrections || []"
                 :masked-columns="msg.result.masked_columns || msg.maskedColumns || []"
                 :execution-steps="msg.executionSteps"
                 @rerun="handleCapsuleRerun(msg, $event)"
@@ -1416,6 +1434,12 @@ onUnmounted(() => {
                       class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700"
                     >
                       PYTHON_SANDBOX
+                    </span>
+                    <span
+                      v-if="msg.result.engine_mode"
+                      class="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                    >
+                      引擎 {{ msg.result.engine_mode }} · 投票 {{ msg.result.sc_votes ?? 1 }}x
                     </span>
                     <span
                       v-if="msg.result.cache_hit"
@@ -1622,6 +1646,35 @@ onUnmounted(() => {
             @reset="resetContextFromBar"
             @remove-condition="removeContextCondition"
           />
+          <div
+            v-if="isAdmin"
+            class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-500 shadow-sm"
+          >
+            <span class="font-medium text-slate-600">管理员调试</span>
+            <label class="inline-flex items-center gap-1">
+              <span>引擎:</span>
+              <select
+                v-model="adminEngineMode"
+                class="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="DEFAULT">默认路由</option>
+                <option value="DSL">DSL</option>
+                <option value="S2SQL">S2SQL</option>
+              </select>
+            </label>
+            <label class="inline-flex items-center gap-1">
+              <span>投票:</span>
+              <select
+                v-model="adminScVotes"
+                class="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="DEFAULT">默认路由</option>
+                <option value="1">1x</option>
+                <option value="3">3x</option>
+              </select>
+            </label>
+            <span class="text-slate-400">仅 ADMIN 可见，用于现场对比双引擎表现</span>
+          </div>
           <div class="relative rounded-2xl border border-slate-200 bg-white p-3 shadow-card">
             <TermSuggestPopover
               :open="suggestOpen"

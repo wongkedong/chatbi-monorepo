@@ -60,6 +60,30 @@ export type ModelRouteUpdate = Schemas['ModelRouteUpdate']
 export type ModelRouteOut = Schemas['ModelRouteOut']
 export type AbMetricRow = Schemas['AbMetricRow']
 export type AbMetricsResponse = Schemas['AbMetricsResponse']
+export type EngineMode = 'DSL' | 'S2SQL' | 'AUTO'
+
+/** Phase 8：自动记忆回流候选（PENDING 审核收件箱） */
+export interface MemoryCandidate {
+  memory_id: string
+  domain_id: string
+  engine_mode: string
+  question: string
+  schema_summary: string
+  dsl_json: Record<string, unknown> | null
+  s2sql: string | null
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | string
+  source_audit_id?: number | null
+  reviewed_by?: string | null
+  created_at?: string | null
+  [key: string]: unknown
+}
+
+export interface MemoryReviewResponse extends MemoryCandidate {
+  success: boolean
+  shot_id?: string
+  few_shot_id?: string
+  created?: boolean
+}
 
 export type RerunDslRequest = Schemas['RerunDslRequest']
 export type DatasourceCreate = Schemas['DatasourceCreate']

@@ -70,6 +70,7 @@ class AskResponse(BaseModel):
     parsed_s2sql: str | None = None
     corrected_s2sql: str | None = None
     sc_consensus_score: float | None = None
+    rule_corrections: list[str] = Field(default_factory=list)
     chart_spec: dict[str, Any] | None = None
     analysis_mode: str = "SQL"
     sandbox_code: str | None = None
