@@ -889,7 +889,7 @@ def _bm25_route(
     for hit in hits:
         source = hit.get("_source") or {}
         pool_id = str(source.get("pool_id") or "")
-        if not pool_id or pool_id in broken_ids:
+        if not pool_id or pool_id in broken_ids or pool_id not in catalog:
             continue
         score = float(hit.get("_score") or 0.0)
         candidate = _make_candidate(pool_id, catalog, source)
@@ -929,7 +929,7 @@ def _vector_route(
     for hit in hits:
         source = hit.get("_source") or {}
         pool_id = str(source.get("pool_id") or "")
-        if not pool_id or pool_id in broken_ids:
+        if not pool_id or pool_id in broken_ids or pool_id not in catalog:
             continue
         score = float(hit.get("_score") or 0.0)
         candidate = _make_candidate(pool_id, catalog, source)
@@ -966,6 +966,47 @@ def _entity_query_tokens(question: str) -> list[str]:
             for start in range(0, len(chunk) - length + 1):
                 tokens.add(chunk[start : start + length])
     return sorted(tokens, key=lambda item: (-len(item), item))[:80]
+
+
+def _partial_entity_tokens(question: str) -> list[str]:
+    """候选问句片段：优先分词结果，并补充实体检索用中文 n-gram。"""
+    tokens = set(_content_tokens(question))
+    for token in _entity_query_tokens(question):
+        if len(token) >= 2 and token not in _STOP_TOKENS:
+            tokens.add(token)
+    return sorted(tokens, key=lambda item: (-len(item), item))[:120]
+
+
+def _match_entity_term(
+    terms: list[str],
+    question_lower: str,
+    partial_tokens: list[str] | None = None,
+) -> str | None:
+    """匹配实体记录与问句：完整名称/别名/编码优先，其次支持问句片段命中实体名。"""
+    valid_terms = sorted(
+        [str(item).strip() for item in terms if len(str(item).strip()) >= 2],
+        key=len,
+        reverse=True,
+    )
+    for term in valid_terms:
+        if term.lower() in question_lower:
+            return term
+    if not partial_tokens:
+        return None
+    for token in sorted(
+        [str(item) for item in partial_tokens if len(str(item).strip()) >= 2],
+        key=len,
+        reverse=True,
+    ):
+        token_lower = token.lower()
+        if token_lower in _STOP_TOKENS:
+            continue
+        for term in valid_terms:
+            if term and term.lower() in _STOP_TOKENS:
+                continue
+            if token_lower in term.lower():
+                return token
+    return None
 
 
 def _es_entity_search(
@@ -1029,18 +1070,7 @@ def _es_entity_search(
             name = str(source.get("name") or code).strip()
             aliases = _parse_list(source.get("aliases"))
             terms = [name, *aliases, code]
-            matched_term = next(
-                (
-                    term
-                    for term in sorted(
-                        [item for item in terms if len(item) >= 2],
-                        key=len,
-                        reverse=True,
-                    )
-                    if term.lower() in question_lower
-                ),
-                None,
-            )
+            matched_term = _match_entity_term(terms, question_lower, tokens)
             if matched_term is None:
                 continue
             matches.append(
@@ -1065,6 +1095,7 @@ def _value_route(
 ) -> list[dict[str, Any]]:
     """路 3：实体值/枚举值反查归属语义字段，返回按提权分降序的 value_hits。"""
     question_lower = question.lower()
+    partial_tokens = _partial_entity_tokens(question)
     snapshot_matches: list[dict[str, Any]] = []
     matched_terms: set[str] = set()
     for entity in entities:
@@ -1078,18 +1109,7 @@ def _value_route(
             name = str(record.get("name") or code).strip()
             aliases = _parse_list(record.get("aliases"))
             terms = [name, *aliases, code]
-            matched_term = next(
-                (
-                    term
-                    for term in sorted(
-                        [item for item in terms if len(item) >= 2],
-                        key=len,
-                        reverse=True,
-                    )
-                    if term.lower() in question_lower
-                ),
-                None,
-            )
+            matched_term = _match_entity_term(terms, question_lower, partial_tokens)
             if matched_term is None:
                 continue
             matched_terms.add(matched_term)
@@ -1277,7 +1297,7 @@ def _rrf_fuse(
             continue
         for rank, hit in enumerate(hits or [], start=1):
             pool_id = str(hit.get("pool_id") or "")
-            if not pool_id or pool_id in broken_ids:
+            if not pool_id or pool_id in broken_ids or pool_id not in catalog:
                 continue
             item = merged.get(pool_id)
             if item is None:
