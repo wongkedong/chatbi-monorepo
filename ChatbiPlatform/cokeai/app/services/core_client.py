@@ -79,6 +79,8 @@ async def fetch_meta_snapshot(settings: Settings | None = None) -> dict[str, Any
         "master_value_sources",
         "master_aliases",
         "entity_relations",
+        "field_groups",
+        "business_rules",
     ):
         value = payload.get(key)
         if value is None:

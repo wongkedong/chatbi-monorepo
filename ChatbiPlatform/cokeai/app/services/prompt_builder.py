@@ -9,15 +9,66 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from typing import Any
 
-from app.services import graph_completion, recall_service, value_grounding_service
+from app.services import graph_completion, recall_service, rule_matcher, value_grounding_service
 
 DEFAULT_PROMPT_MODE = "FULL"
 ALLOWED_PROMPT_MODES = ("FULL", "COMPACT_LORA")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def filter_visible_pools(recalled_pools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """噪声硬过滤：屏蔽 ai_visible=False 或 is_join_only=True 的字段，避免进入 Prompt。"""
+    visible: list[dict[str, Any]] = []
+    for pool in recalled_pools or []:
+        if not isinstance(pool, dict):
+            continue
+        if recall_service.is_noise_pool(pool):
+            continue
+        visible.append(copy.deepcopy(pool))
+    return visible
+
+
+def _resolve_quad_context(
+    question: str,
+    pools: list[dict[str, Any]],
+    domains: list[dict[str, Any]] | None,
+    triggered_rules: list[dict[str, Any]] | None,
+    matched_field_groups: list[dict[str, Any]] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    context: dict[str, Any] | None = None
+    if triggered_rules is None or matched_field_groups is None:
+        context = recall_service.resolve_quad_context(question, pools, domains)
+    resolved_rules = (
+        list(triggered_rules)
+        if triggered_rules is not None
+        else list((context or {}).get("triggered_rules") or [])
+    )
+    resolved_groups = (
+        list(matched_field_groups)
+        if matched_field_groups is not None
+        else list((context or {}).get("matched_field_groups") or [])
+    )
+    noise_count = int((context or {}).get("filtered_noise_count") or 0)
+    return resolved_rules, resolved_groups, noise_count
+
+
+def _grouped_field_section(
+    pools: list[dict[str, Any]],
+    matched_field_groups: list[dict[str, Any]],
+    *,
+    include_details: bool,
+) -> str:
+    text = recall_service.render_grouped_field_view(
+        pools,
+        matched_groups=matched_field_groups,
+        include_details=include_details,
+    )
+    return text or "（无可见候选字段）"
 
 
 def _normalize_relation_hints(relation_hints: Any) -> list[str]:
@@ -141,16 +192,27 @@ def _build_full_system_prompt(
     history_brief: Any,
     relation_hints: Any = None,
     value_grounding: Any = None,
+    *,
+    question: str = "",
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
 ) -> str:
-    candidates = _candidates_payload(recalled_pools)
-    candidate_text = json.dumps(candidates, ensure_ascii=False, indent=2)
-    relation_list = _normalize_relation_hints(relation_hints)
-    relation_section = (
-        "\n\n【关系网图拓扑提示】\n"
-        + "\n".join(f"- {item}" for item in relation_list)
-        if relation_list
-        else ""
+    visible_pools = filter_visible_pools(recalled_pools)
+    resolved_rules, resolved_groups, _noise = _resolve_quad_context(
+        question, visible_pools, domains, triggered_rules, matched_field_groups
     )
+    field_section = _grouped_field_section(
+        visible_pools, resolved_groups, include_details=True
+    )
+    rules_block = rule_matcher.format_rules_prompt(resolved_rules)
+    rules_section = f"\n\n{rules_block}" if rules_block else ""
+    relation_list = _normalize_relation_hints(relation_hints)
+    relation_lines = (
+        "\n".join(f"- {item}" for item in relation_list)
+        if relation_list
+        else "（当前快照未配置显式实体关系，按字段分组语义解析）"
+    )
+    relation_section = "\n\n【实体关系白名单】\n" + relation_lines
     grounding_text = _grounding_hint(value_grounding)
     grounding_section = f"\n\n{grounding_text}" if grounding_text else ""
 
@@ -183,7 +245,7 @@ def _build_full_system_prompt(
         "你是金融智能问数平台的语义解析器。你只能输出一个符合 QueryDSL JSON Schema 的 JSON 对象，"
         "严禁输出 SQL、严禁输出任何解释文字。\n\n"
         "【硬性规则】\n"
-        "1. 所有 pool_id、time_pool_id 必须严格取自下方候选字段池清单，禁止编造不存在的字段池。\n"
+        "1. 所有 pool_id、time_pool_id 必须严格取自下方“实体→字段分组”候选字段清单，禁止编造不存在的字段池。\n"
         "2. 不输出 group_by 字段（由确定性编译器自动推导）；filters.conditions[].value 必须统一为数组 List。\n"
         "3. 单位换算：1000万 = 10000000，1亿 = 100000000，1万 = 10000；过滤值写换算后的数值。\n"
         "4. 低基数枚举过滤填写业务名（使用候选字段池的枚举字典），由底层编译器翻译为物理码，禁止自行编造码值。\n"
@@ -210,10 +272,12 @@ def _build_full_system_prompt(
         "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n"
         "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴字段池（是否时间轴=true，agg=\"NONE\"），"
         "多日区间必须完整保留起止日期（如 2026-12-07 到 2026-12-18），不得收窄为单日，"
-        "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n\n"
+        "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n"
+        "16. 下方命中业务口径与规则必须优先遵守：命中命名筛选时，在 filters.conditions 中落地对应过滤条件；"
+        "命中默认防坑口径且问句未显式指定日期时，按规则设定 time_range。\n\n"
         f"【命中业务域与领域口径】\n{domain_section}\n\n"
-        f"【候选字段池清单】\n{candidate_text}\n"
-        f"{relation_section}{grounding_section}\n\n"
+        f"【实体→字段分组候选语义字段】\n{field_section}\n"
+        f"{rules_section}{relation_section}{grounding_section}\n\n"
         f"【Few-Shot 示例】\n{examples_text}"
         f"{context_text}\n"
     )
@@ -251,28 +315,47 @@ def _build_compact_system_prompt(
     history_brief: Any,
     relation_hints: Any = None,
     value_grounding: Any = None,
+    *,
+    question: str = "",
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
 ) -> str:
+    visible_pools = filter_visible_pools(recalled_pools)
+    resolved_rules, resolved_groups, _noise = _resolve_quad_context(
+        question, visible_pools, domains, triggered_rules, matched_field_groups
+    )
     parts: list[str] = [
         "金融问数语义解析器：仅输出符合动态Schema的QueryDSL JSON，禁止SQL与解释。",
         "规则：pool_id仅用候选；无group_by；filters.value为数组；枚举填业务名；"
         "时间LATEST/RELATIVE/YTD/ABSOLUTE；公式池直接引用不再聚合；"
         "逐日/趋势/变化类多日问句select必须含时间轴池(agg NONE)且order_by按时间轴升序，保留完整起止日期；"
-        "模糊NEED_CLARIFICATION；超范围OUT_OF_SCOPE；复合分析COMPLEX_ANALYSIS+analysis_plan。",
+        "模糊NEED_CLARIFICATION；超范围OUT_OF_SCOPE；复合分析COMPLEX_ANALYSIS+analysis_plan；"
+        "命中业务口径规则时优先落地命名筛选与默认时间口径。",
     ]
     domain_lines = _domain_lines(domains)
     if domain_lines:
         parts.append("域:" + " / ".join(domain_lines))
+    grouped = _grouped_field_section(
+        visible_pools, resolved_groups, include_details=False
+    )
+    if grouped and grouped != "（无可见候选字段）":
+        parts.append("分组视图:\n" + grouped)
+    rules_block = rule_matcher.format_rules_prompt(resolved_rules)
+    if rules_block:
+        parts.append(
+            rules_block.replace("【Business Rules / 业务口径与规则】", "规则:")
+        )
     context_text = _previous_context_text(
         previous_dsl, previous_question, history_brief
     )
     if context_text:
         parts.append(context_text.strip())
-    pool_lines = [_compact_pool_signature(pool) for pool in recalled_pools or []]
+    pool_lines = [_compact_pool_signature(pool) for pool in visible_pools]
     if pool_lines:
         parts.append("字段池(pool_id|名称|类型|枚举):\n" + "\n".join(pool_lines))
     relation_list = _normalize_relation_hints(relation_hints)
     if relation_list:
-        parts.append("关系网图拓扑提示:\n" + "\n".join(f"- {item}" for item in relation_list))
+        parts.append("关系白名单:\n" + "\n".join(f"- {item}" for item in relation_list))
     grounding_text = _grounding_hint(value_grounding)
     if grounding_text:
         parts.append(grounding_text)
@@ -291,23 +374,40 @@ def build_prompt(
     top_k: int = 3,
     relation_hints: Any = None,
     value_grounding: Any = None,
+    *,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
+    filtered_noise_count: int | None = None,
 ) -> dict[str, Any]:
     """构造与线上推理一致的双模式 Prompt（系统提示 + 用户提示 + Token 估算）。"""
     mode = normalize_prompt_mode(prompt_mode)
+    visible_pools = filter_visible_pools(recalled_pools)
+    resolved_rules, resolved_groups, resolved_noise = _resolve_quad_context(
+        str(question or "").strip(),
+        visible_pools,
+        domains,
+        triggered_rules,
+        matched_field_groups,
+    )
+    if filtered_noise_count is not None:
+        resolved_noise = int(filtered_noise_count)
     if mode == "COMPACT_LORA":
         system_prompt = _build_compact_system_prompt(
-            recalled_pools,
+            visible_pools,
             domains,
             previous_dsl,
             previous_question,
             history_brief,
             relation_hints=relation_hints,
             value_grounding=value_grounding,
+            question=str(question or "").strip(),
+            triggered_rules=resolved_rules,
+            matched_field_groups=resolved_groups,
         )
     else:
         trimmed_shots = list(few_shots or [])[: max(0, int(top_k or 3))]
         system_prompt = _build_full_system_prompt(
-            recalled_pools,
+            visible_pools,
             domains,
             trimmed_shots,
             previous_dsl,
@@ -315,6 +415,9 @@ def build_prompt(
             history_brief,
             relation_hints=relation_hints,
             value_grounding=value_grounding,
+            question=str(question or "").strip(),
+            triggered_rules=resolved_rules,
+            matched_field_groups=resolved_groups,
         )
     user_prompt = str(question or "").strip()
     estimated_tokens = estimate_tokens(system_prompt) + estimate_tokens(user_prompt)
@@ -323,7 +426,38 @@ def build_prompt(
         "user_prompt": user_prompt,
         "estimated_tokens": estimated_tokens,
         "prompt_mode": mode,
+        "triggered_rules": resolved_rules,
+        "matched_field_groups": resolved_groups,
+        "filtered_noise_count": resolved_noise,
     }
+
+
+def build_system_prompt(
+    recalled_pools: list[dict[str, Any]],
+    domains: list[dict[str, Any]] | None = None,
+    few_shots: list[dict[str, Any]] | None = None,
+    previous_dsl: dict[str, Any] | None = None,
+    previous_question: str | None = None,
+    history_brief: Any = None,
+    value_grounding: Any = None,
+    *,
+    question: str = "",
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
+) -> str:
+    """兼容语义解析器使用的完整 System Prompt 构造入口（含干净四件套）。"""
+    return _build_full_system_prompt(
+        recalled_pools,
+        domains,
+        few_shots,
+        previous_dsl,
+        previous_question,
+        history_brief,
+        value_grounding=value_grounding,
+        question=question,
+        triggered_rules=triggered_rules,
+        matched_field_groups=matched_field_groups,
+    )
 
 
 def _parse_previous_dsl(previous_dsl: Any) -> dict[str, Any] | None:
@@ -349,8 +483,9 @@ def build_prompt_for_question(
     """从内存快照召回并构造 Prompt（供 /internal/v1/prompt/preview 与导出复用）。"""
     q = str(question or "").strip()
     mode = normalize_prompt_mode(prompt_mode)
-    domains = recall_service.match_domains(q)
-    recalled_pools = recall_service.recall_pools(q, top_k=top_k, domains=domains)
+    context = recall_service.recall_with_context(q, top_k=top_k)
+    domains = context.get("domains") or recall_service.match_domains(q)
+    recalled_pools = context.get("pools") or []
     few_shots = recall_service.recall_few_shots(q, domains=domains, top_k=3)
     relation_hints: list[str] = []
     try:
@@ -373,4 +508,7 @@ def build_prompt_for_question(
         prompt_mode=mode,
         relation_hints=relation_hints,
         value_grounding=grounding,
+        triggered_rules=context.get("triggered_rules") or [],
+        matched_field_groups=context.get("matched_field_groups") or [],
+        filtered_noise_count=int(context.get("filtered_noise_count") or 0),
     )

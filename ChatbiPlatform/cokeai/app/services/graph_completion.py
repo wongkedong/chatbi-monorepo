@@ -254,6 +254,18 @@ def _normalize_pool_entry(raw: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def _is_noise_pool_entry(entry: dict[str, Any] | None) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    ai_visible = entry.get("ai_visible", True)
+    if isinstance(ai_visible, str):
+        ai_visible = ai_visible.strip().lower() not in {"0", "false", "no", "off", ""}
+    is_join_only = entry.get("is_join_only", False)
+    if isinstance(is_join_only, str):
+        is_join_only = is_join_only.strip().lower() in {"1", "true", "yes", "on"}
+    return (not bool(ai_visible)) or bool(is_join_only)
+
+
 def _build_card_text_fallback(pool: dict[str, Any]) -> str:
     parts = [
         f"字段名称：{pool.get('pool_name') or pool.get('pool_id') or ''}",
@@ -604,6 +616,8 @@ def complete_topology(
             skipped_broken.append(pool_id)
             continue
         catalog_entry = catalog.get(pool_id) if pool_id else None
+        if _is_noise_pool_entry(catalog_entry) or _is_noise_pool_entry(candidate):
+            continue
         raw_object_ids = candidate.get("object_ids")
         if not raw_object_ids and catalog_entry is not None:
             raw_object_ids = catalog_entry.get("object_ids")
@@ -674,6 +688,9 @@ def complete_topology(
         pool_entry = (
             _catalog_lookup(pool_key, catalog, mapping) if pool_key else None
         )
+        if _is_noise_pool_entry(pool_entry):
+            pool_entry = None
+            pool_key = ""
         pool_name = (
             str(pool_entry.get("pool_name") or "")
             if pool_entry
@@ -728,10 +745,12 @@ def complete_topology(
             pool_id = str(mapping.get("pool_id") or "").strip() or None
             if pool_id and pool_id in base_broken_pools:
                 return None, mapping, obj_meta
+            if pool_id and _is_noise_pool_entry(catalog.get(pool_id)):
+                return None, mapping, obj_meta
             return pool_id, mapping, obj_meta
         # 尝试从字段池目录按池名/对象映射反查
         for pool_id, entry in catalog.items():
-            if pool_id in base_broken_pools:
+            if pool_id in base_broken_pools or _is_noise_pool_entry(entry):
                 continue
             if object_id in _as_str_list(entry.get("object_ids")) and str(
                 entry.get("pool_name") or ""
@@ -796,7 +815,7 @@ def complete_topology(
                 if not pool_id and mapping is None:
                     # 仍尝试查找同名字段池（按 pool_name 精确）
                     for candidate_pool_id, entry in catalog.items():
-                        if candidate_pool_id in base_broken_pools:
+                        if candidate_pool_id in base_broken_pools or _is_noise_pool_entry(entry):
                             continue
                         if str(entry.get("pool_name") or "").strip().lower() == field_name.lower():
                             pool_id = candidate_pool_id

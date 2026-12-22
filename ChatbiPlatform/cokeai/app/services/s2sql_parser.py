@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from app.config import get_settings
-from app.services import s2sql_prompt_builder
+from app.services import recall_service, rule_matcher, s2sql_prompt_builder
 from app.services.rule_corrector import (
     GrammarCorrector,
     RuleCorrectionError,
@@ -601,16 +601,43 @@ def _generate_mock_s2sql(
     recalled_pools: list[dict[str, Any]] | None,
 ) -> str:
     q = str(question or "").strip()
-    pools = [dict(pool) for pool in (recalled_pools or []) if isinstance(pool, dict)]
-    metrics = [pool for pool in pools if _is_metric_pool(pool)]
-    dimensions = [pool for pool in pools if not _is_metric_pool(pool)]
-    metrics.sort(key=lambda pool: (-_pool_match_score(pool, q), str(pool.get("pool_id") or "")))
-    dimensions.sort(key=lambda pool: (-_pool_match_score(pool, q), str(pool.get("pool_id") or "")))
+    pools = [
+        dict(pool)
+        for pool in (recalled_pools or [])
+        if isinstance(pool, dict) and not recall_service.is_noise_pool(pool)
+    ]
+    metric_pools = [pool for pool in pools if _is_metric_pool(pool)]
+    dimension_pools = [pool for pool in pools if not _is_metric_pool(pool)]
+    entity_ids = {
+        str(pool.get("entity_id") or "").strip()
+        for pool in pools
+        if str(pool.get("entity_id") or "").strip()
+    }
+    group_pool_ids: set[str] = set()
+    try:
+        for group in recall_service.match_field_groups(
+            q, entity_ids=entity_ids or None
+        ):
+            for pool_id in group.get("pool_ids") or []:
+                group_pool_ids.add(str(pool_id))
+    except Exception:  # noqa: BLE001 - 分组主题仿真失败不阻断 S2SQL Mock
+        group_pool_ids = set()
 
-    selected_metrics = [pool for pool in metrics if _pool_match_score(pool, q) > 0][:2]
+    def _score(pool: dict[str, Any]) -> int:
+        score = _pool_match_score(pool, q)
+        if str(pool.get("pool_id") or "") in group_pool_ids:
+            score += 5
+        return score
+
+    metrics = metric_pools
+    dimensions = dimension_pools
+    metrics.sort(key=lambda pool: (-_score(pool), str(pool.get("pool_id") or "")))
+    dimensions.sort(key=lambda pool: (-_score(pool), str(pool.get("pool_id") or "")))
+
+    selected_metrics = [pool for pool in metrics if _score(pool) > 0][:2]
     if not selected_metrics and metrics:
         selected_metrics = [metrics[0]]
-    selected_dims = [pool for pool in dimensions if _pool_match_score(pool, q) > 0][:2]
+    selected_dims = [pool for pool in dimensions if _score(pool) > 0][:2]
 
     group_wanted = _is_group_question(q) and bool(selected_metrics)
     if group_wanted and not selected_dims and dimensions:
@@ -626,6 +653,52 @@ def _generate_mock_s2sql(
             where_parts.append(f"{code_col} = {literals}")
         else:
             where_parts.append(f"{code_col} IN ({literals})")
+
+    # 业务口径规则（NAMED_FILTER 等）结构化过滤落地到 S2SQL WHERE
+    pool_id_set = {str(pool.get("pool_id") or "") for pool in pools}
+    try:
+        triggered_rules = rule_matcher.match_rules(
+            q, recalled_pools=pools, entity_ids=entity_ids or None
+        )
+        constraints = rule_matcher.extract_rule_constraints(triggered_rules)
+    except Exception:  # noqa: BLE001
+        constraints = {}
+    for condition in constraints.get("conditions") or []:
+        pool_id = str(condition.get("pool_id") or "")
+        if not pool_id or pool_id not in pool_id_set:
+            continue
+        op = str(condition.get("op") or "EQ").upper()
+        values = condition.get("value")
+        value_list = values if isinstance(values, list) else [values]
+        if op == "IS_NULL":
+            clause = f"{pool_id} IS NULL"
+        elif not value_list:
+            continue
+        else:
+            rendered: list[str] = []
+            for value in value_list:
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    rendered.append(str(value))
+                else:
+                    rendered.append("'" + str(value).replace("'", "''") + "'")
+            if op in {"IN", "NOT_IN"} or (op == "EQ" and len(rendered) > 1):
+                keyword = "NOT IN" if op == "NOT_IN" else "IN"
+                clause = f"{pool_id} {keyword} ({', '.join(rendered)})"
+            elif op == "BETWEEN" and len(rendered) == 2:
+                clause = f"{pool_id} BETWEEN {rendered[0]} AND {rendered[1]}"
+            else:
+                operator = {
+                    "EQ": "=",
+                    "NEQ": "<>",
+                    "GT": ">",
+                    "GTE": ">=",
+                    "LT": "<",
+                    "LTE": "<=",
+                    "LIKE": "LIKE",
+                }.get(op, "=")
+                clause = f"{pool_id} {operator} {rendered[0]}"
+        if clause not in where_parts:
+            where_parts.append(clause)
 
     date_match = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", q)
     time_pool = _pick_time_pool(pools)
@@ -922,11 +995,13 @@ async def parse_s2sql(
     if not q:
         return S2SqlParseResult(sc_votes=max(1, int(sc_votes or 1)))
 
-    pools = [dict(pool) for pool in (recalled_pools or []) if isinstance(pool, dict)]
+    pools = [
+        dict(pool)
+        for pool in (recalled_pools or [])
+        if isinstance(pool, dict) and not recall_service.is_noise_pool(pool)
+    ]
     if not pools:
         try:
-            from app.services import recall_service
-
             pools = recall_service.recall_pools(q, top_k=15)
         except Exception:  # noqa: BLE001
             pools = []

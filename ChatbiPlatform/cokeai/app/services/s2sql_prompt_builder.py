@@ -19,6 +19,8 @@ from datetime import date
 from difflib import SequenceMatcher
 from typing import Any
 
+from app.services import recall_service, rule_matcher
+
 DEFAULT_LOCK_SIMILARITY_THRESHOLD = 0.989
 _PUNCT_RE = re.compile(r"[^\w\u4e00\-\u9fff]+")
 _ASCII_WORD_RE = re.compile(r"[a-z0-9_]+")
@@ -215,12 +217,19 @@ def build_compact_schema(
     domains: list[dict[str, Any]] | None = None,
     current_date: str | None = None,
     extra_values: list[dict[str, Any]] | None = None,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
+    question: str = "",
 ) -> str:
-    """组装 SuperSonic 风格紧凑 Schema 文本（Metrics/Dimensions/Values/CurrentDate）。"""
-    _ = domains
+    """组装 SuperSonic 风格紧凑 Schema 文本（Metrics/Dimensions/Values/CurrentDate + 干净四件套）。"""
+    _ = domains, question
     if value_grounding is None:
         value_grounding = grounding
-    pools = [dict(pool) for pool in (recalled_pools or []) if isinstance(pool, dict)]
+    pools = [
+        dict(pool)
+        for pool in (recalled_pools or [])
+        if isinstance(pool, dict) and not recall_service.is_noise_pool(pool)
+    ]
     lines = [
         _format_metrics(pools),
         _format_dimensions(pools),
@@ -238,6 +247,16 @@ def build_compact_schema(
         )
     today = str(current_date or date.today().isoformat())
     lines.append(f"CurrentDate=[{today}]")
+    grouped_text = recall_service.render_grouped_field_view(
+        pools,
+        matched_groups=matched_field_groups,
+        include_details=False,
+    )
+    if grouped_text:
+        lines.append("【实体与字段分组】\n" + grouped_text)
+    rules_text = rule_matcher.format_rules_prompt(triggered_rules)
+    if rules_text:
+        lines.append(rules_text)
     return "\n".join(lines)
 
 
@@ -515,13 +534,37 @@ def build_s2sql_prompt(
     current_date: str | None = None,
     max_few_shots: int = 3,
     threshold: float = DEFAULT_LOCK_SIMILARITY_THRESHOLD,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """构造单路 S2SQL 生成 Prompt（含紧凑 Schema 与锁定 Few-Shot）。"""
+    """构造单路 S2SQL 生成 Prompt（含紧凑 Schema、干净四件套与锁定 Few-Shot）。"""
+    safe_pools = [
+        dict(pool)
+        for pool in (recalled_pools or [])
+        if isinstance(pool, dict) and not recall_service.is_noise_pool(pool)
+    ]
+    if triggered_rules is None or matched_field_groups is None:
+        context = recall_service.resolve_quad_context(question, safe_pools, domains)
+    else:
+        context = {}
+    resolved_rules = (
+        list(triggered_rules)
+        if triggered_rules is not None
+        else list(context.get("triggered_rules") or [])
+    )
+    resolved_groups = (
+        list(matched_field_groups)
+        if matched_field_groups is not None
+        else list(context.get("matched_field_groups") or [])
+    )
     schema_text = build_compact_schema(
-        recalled_pools,
+        safe_pools,
         value_grounding=value_grounding,
         domains=domains,
         current_date=current_date,
+        triggered_rules=resolved_rules,
+        matched_field_groups=resolved_groups,
+        question=question,
     )
     selected_shots = sample_few_shots_for_vote(
         question,
@@ -551,7 +594,9 @@ def build_s2sql_prompt(
         "4. 分组聚合时度量指标需使用 SUM/AVG/COUNT 等聚合函数；过滤值按枚举字典填写业务值；\n"
         "5. 逐日/趋势/走势/变化情况类多日问句必须输出时间轴维度列并按时间轴升序排序，"
         "完整保留问句中的起止日期，不得收窄为单日；\n"
-        "6. 禁止输出 INSERT/UPDATE/DELETE/DROP/ALTER 等非 SELECT 语句。\n\n"
+        "6. 禁止输出 INSERT/UPDATE/DELETE/DROP/ALTER 等非 SELECT 语句；\n"
+        "7. 下方【业务口径与规则】命中的命名筛选与默认口径必须优先遵守，"
+        "在 WHERE 条件中落地对应过滤条件（使用规则中给出的 pool_id）。\n\n"
         f"【紧凑 Schema】\n{schema_text}\n\n"
         f"【Few-Shot 示例】\n{examples_text}"
         f"{context}\n"
@@ -566,6 +611,8 @@ def build_s2sql_prompt(
         "few_shots": selected_shots,
         "vote_index": int(vote_index or 0),
         "votes": max(1, int(votes or 1)),
+        "triggered_rules": resolved_rules,
+        "matched_field_groups": resolved_groups,
     }
 
 

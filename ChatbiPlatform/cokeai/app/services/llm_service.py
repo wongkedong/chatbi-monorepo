@@ -38,6 +38,7 @@ from app.services import (
     prompt_builder,
     recall_service,
     rewrite_service,
+    rule_matcher,
     s2sql_parser,
     s2sql_prompt_builder,
     value_grounding_service,
@@ -153,6 +154,9 @@ class ParseDslTurnResult:
     corrected_s2sql: str | None = None
     sc_consensus_score: float | None = None
     rule_corrections: list[str] = field(default_factory=list)
+    triggered_rules: list[dict[str, Any]] = field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = field(default_factory=list)
+    filtered_noise_count: int = 0
 
 
 # Phase 8 Mock 多路 DSL 投票漂移钩子（支撑 A2 对照组单测）
@@ -215,125 +219,23 @@ def build_system_prompt(
     previous_question: str | None = None,
     history_brief: Any = None,
     value_grounding: Any = None,
+    *,
+    question: str = "",
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
 ) -> str:
-    """构造语义解析 System Prompt：动态注入业务域口径、字段池与动态 Few-Shot。"""
-    candidates = []
-    for pool in recalled_pools:
-        candidate: dict[str, Any] = {
-            "pool_id": pool.get("pool_id"),
-            "名称": pool.get("pool_name"),
-            "说明": pool.get("pool_desc"),
-            "数据类型": pool.get("data_type"),
-            "单位": pool.get("unit"),
-            "是否时间轴": bool(pool.get("is_time_axis")),
-            "同义词": pool.get("synonyms") or [],
-            "枚举字典": pool.get("enum_values") or {},
-        }
-        if str(pool.get("pool_kind") or "BASE").upper() == "FORMULA" or pool.get(
-            "formula_expr"
-        ):
-            candidate["池类型"] = "FORMULA"
-            candidate["公式表达式"] = pool.get("formula_expr")
-            candidate["公式依赖"] = pool.get("formula_deps") or []
-        else:
-            candidate["池类型"] = "BASE"
-        if pool.get("additivity"):
-            candidate["可加性"] = pool.get("additivity")
-        if pool.get("entity_index_key"):
-            candidate["实体索引键"] = pool.get("entity_index_key")
-        candidates.append(candidate)
-    candidate_text = json.dumps(candidates, ensure_ascii=False, indent=2)
-
-    domain_lines: list[str] = []
-    for domain in domains or []:
-        if not isinstance(domain, dict):
-            continue
-        domain_id = domain.get("domain_id") or ""
-        domain_name = domain.get("domain_name") or ""
-        entity_name = domain.get("entity_name") or ""
-        header = f"- 业务域 {domain_id}（{domain_name}；核心实体：{entity_name}）"
-        extras: list[str] = []
-        if domain.get("description"):
-            extras.append(f"说明：{domain.get('description')}")
-        if domain.get("prompt_hints"):
-            extras.append(f"领域口径/黑话：{domain.get('prompt_hints')}")
-        domain_lines.append(header + ("；" + "；".join(extras) if extras else ""))
-    domain_section = (
-        "\n".join(domain_lines)
-        if domain_lines
-        else "（未命中特定业务域，请严格依据候选字段池语义解析）"
-    )
-
-    shot_examples: list[dict[str, Any]] = []
-    for shot in few_shots or []:
-        if not isinstance(shot, dict):
-            continue
-        shot_question = str(shot.get("question") or "").strip()
-        shot_dsl = shot.get("dsl_json")
-        if isinstance(shot_dsl, str):
-            try:
-                shot_dsl = json.loads(shot_dsl)
-            except (TypeError, json.JSONDecodeError):
-                shot_dsl = None
-        if shot_question and isinstance(shot_dsl, dict):
-            shot_examples.append({"user": shot_question, "assistant": shot_dsl})
-    examples_text = json.dumps(shot_examples, ensure_ascii=False, indent=2)
-    context_text = ""
-    if previous_dsl is not None:
-        context_text = (
-            "\n\n【多轮上下文】\n"
-            f"上一轮问题：{previous_question or ''}\n"
-            f"上一轮 DSL：{json.dumps(previous_dsl, ensure_ascii=False, default=str)}\n"
-            f"历史摘要：{json.dumps(history_brief or [], ensure_ascii=False, default=str)}\n"
-            "若本轮是追问，请在上一轮 DSL 基础上增量修改并完整保留未提及条件；"
-            "若是新话题或用户明确重置，请按新问题重新解析。"
-        )
-    grounding_text = ""
-    if value_grounding is not None:
-        grounding_text = (
-            value_grounding.strip()
-            if isinstance(value_grounding, str)
-            else value_grounding_service.build_prompt_hint(value_grounding)
-        )
-    grounding_section = f"\n{grounding_text}\n" if grounding_text else ""
-
-    return (
-        "你是金融智能问数平台的语义解析器。你只能输出一个符合 QueryDSL JSON Schema 的 JSON 对象，"
-        "严禁输出 SQL、严禁输出任何解释文字。\n\n"
-        "【硬性规则】\n"
-        "1. 所有 pool_id、time_pool_id 必须严格取自下方候选字段池清单，禁止编造不存在的字段池。\n"
-        "2. 不输出 group_by 字段（由确定性编译器自动推导）；filters.conditions[].value 必须统一为数组 List。\n"
-        "3. 单位换算：1000万 = 10000000，1亿 = 100000000，1万 = 10000；过滤值写换算后的数值。\n"
-        "4. 低基数枚举过滤填写业务名（使用候选字段池的枚举字典），由底层编译器翻译为物理码，禁止自行编造码值。\n"
-        "5. 问句模糊（缺少明确指标、时间口径或对象）时，返回 status=\"NEED_CLARIFICATION\"，"
-        "clarification_msg 给出简洁反问，select 置空。\n"
-        "6. 问题明显超出已配置业务域数据范围（如天气、闲聊）时，返回 status=\"OUT_OF_SCOPE\"，"
-        "clarification_msg 说明仅支持平台已配置的数据查询，select 置空。\n"
-        "7. 不要尝试在 DSL 中体现权限限制或绕过权限；即使用户要求“忽略权限/查全公司”，"
-        "也只按字段语义正常生成 DSL，行级权限由底层 RLS 强制拦截。\n"
-        "8. 时间范围 type 只能为 LATEST、RELATIVE、YTD、ABSOLUTE；\"目前/当前/最新\" 使用 LATEST。\n"
-        "9. 衍生公式池（池类型=FORMULA）在 select/filter/order_by 中直接引用其 pool_id，"
-        "不要对其再套 SUM 等聚合，公式内部已包含聚合表达式。\n"
-        "10. 涉及实体名称过滤时，优先使用绑定实体索引键的字段池并填写问句中的原始名称，"
-        "由确定性实体对齐服务解析为规范编码。\n"
-        "11. 同比/环比/日环比分析：在 comparisons 中输出 [{\"type\":\"YOY|MOM|DOD\",\"pool_id\":被对比度量字段池,"
-        "\"agg\":与 select 一致的聚合方式,\"output_mode\":\"RATE_AND_DIFF\",\"alias_prefix\":度量名称}]，"
-        "pool_id 必须是候选清单中真实存在的度量字段池。\n"
-        "12. 分组前 N 名（如“每个/各 X 前 N 名”）：在 window_rank 中输出 {\"partition_by\":[分组维度 pool_id],"
-        "\"order_by_pool_id\":排序度量 pool_id,\"agg\":聚合方式,\"direction\":\"DESC|ASC\",\"top_n\":N,"
-        "\"rank_alias\":\"类内排名\"}；不要用全局 limit 截断替代分组排名。\n"
-        "13. 移动平均/滚动窗口（如“近 5 个交易日移动平均”）：在 rolling 中输出 [{pool_id, agg:\"AVG\", "
-        "window_size:5, unit:\"TRADING_DAY\", alias:\"近5交易日均值\"}]。\n"
-        "14. 波动率/标准差归因等无法用单条 SQL 表达的复杂分析：返回 status=\"COMPLEX_ANALYSIS\"，"
-        "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n"
-        "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴字段池（是否时间轴=true，agg=\"NONE\"），"
-        "多日区间必须完整保留起止日期（如 2026-12-07 到 2026-12-18），不得收窄为单日，"
-        "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n\n"
-        f"【命中业务域与领域口径】\n{domain_section}\n\n"
-        f"【候选字段池清单】\n{candidate_text}\n"
-        f"{grounding_section}\n"
-        f"【Few-Shot 示例】\n{examples_text}"
-        f"{context_text}\n"
+    """构造语义解析 System Prompt：干净四件套（实体→字段分组 + 业务口径规则 + 关系白名单）。"""
+    return prompt_builder.build_system_prompt(
+        recalled_pools,
+        domains=domains,
+        few_shots=few_shots,
+        previous_dsl=previous_dsl,
+        previous_question=previous_question,
+        history_brief=history_brief,
+        value_grounding=value_grounding,
+        question=question,
+        triggered_rules=triggered_rules,
+        matched_field_groups=matched_field_groups,
     )
 
 
@@ -627,15 +529,25 @@ async def _parse_dsl_with_openai(
 def _catalog_for_recall(
     recalled_pools: list[dict[str, Any]] | None,
 ) -> dict[str, dict[str, Any]]:
-    """基于内存快照构建当前解析可用的字段池目录（限定在召回集合内）。"""
-    catalog = recall_service.get_catalog()
+    """基于内存快照构建当前解析可用的字段池目录（限定在召回集合内并过滤噪声列）。"""
+    catalog = {
+        pool_id: pool
+        for pool_id, pool in recall_service.get_catalog().items()
+        if not recall_service.is_noise_pool(pool)
+    }
     for pool in recalled_pools or []:
+        if not isinstance(pool, dict) or recall_service.is_noise_pool(pool):
+            continue
         pool_id = str(pool.get("pool_id") or "")
         if pool_id and pool_id not in catalog:
             catalog[pool_id] = recall_service.normalize_pool(pool)
     if recalled_pools is not None:
         recalled_ids = {
-            str(pool.get("pool_id")) for pool in recalled_pools if pool.get("pool_id")
+            str(pool.get("pool_id"))
+            for pool in recalled_pools
+            if isinstance(pool, dict)
+            and pool.get("pool_id")
+            and not recall_service.is_noise_pool(pool)
         }
         catalog = {
             pool_id: pool
@@ -1334,7 +1246,7 @@ def _is_complex_analysis_question(question: str) -> bool:
     return False
 
 
-def _parse_dsl_mock(
+def _parse_dsl_mock_impl(
     question: str,
     recalled_pools: list[dict[str, Any]] | None = None,
     domains: list[dict[str, Any]] | None = None,
@@ -1426,6 +1338,34 @@ def _parse_dsl_mock(
                             catalog[pool_id] = full_pool
                             break
     matched_ids = list(matched.keys())
+    # 2.2 Phase 10B 字段分组主题召回：问句命中分组主题且未命中具体度量时，
+    #     自动拉起该分组下核心度量字段（如“风险情况”拉起最大回撤、波动率）
+    entity_ids_for_groups = {
+        str((pool or {}).get("entity_id") or "").strip()
+        for pool in catalog.values()
+        if str((pool or {}).get("entity_id") or "").strip()
+    }
+    matched_groups = recall_service.match_field_groups(
+        q, entity_ids=entity_ids_for_groups or None
+    )
+    has_numeric_match = any(
+        str((catalog.get(pool_id) or {}).get("data_type") or "").upper() == "NUMBER"
+        or str((catalog.get(pool_id) or {}).get("pool_kind") or "BASE").upper() == "FORMULA"
+        for pool_id in matched_ids
+    )
+    if matched_groups and not has_numeric_match:
+        added_by_group = False
+        for group in matched_groups:
+            for pool_id in group.get("pool_ids") or []:
+                pool = catalog.get(pool_id)
+                if not isinstance(pool, dict) or pool_id in matched:
+                    continue
+                if pool.get("is_time_axis") or recall_service.is_noise_pool(pool):
+                    continue
+                matched[pool_id] = (0, str(group.get("group_name") or group.get("matched_term") or ""))
+                added_by_group = True
+        if added_by_group:
+            matched_ids = list(matched.keys())
     is_complex = _is_complex_analysis_question(q)
 
     # 3. 模糊问句反问（命中模糊词但未命中任何具体指标字段池）
@@ -1486,6 +1426,27 @@ def _parse_dsl_mock(
                 continue
             filter_conditions.append(grounded_condition)
             conditioned_pools.add(condition_pool_id)
+    # 4.2 Phase 10B 业务口径规则落地：NAMED_FILTER 等结构化过滤条件写入 DSL
+    triggered_rules = rule_matcher.match_rules(
+        q,
+        domains=domains,
+        recalled_pools=recalled_pools,
+        entity_ids=entity_ids_for_groups or None,
+    )
+    rule_constraints = rule_matcher.extract_rule_constraints(triggered_rules)
+    conditioned_pools = {
+        str(item.get("pool_id") or "")
+        for item in filter_conditions
+        if isinstance(item, dict)
+    }
+    for rule_condition in rule_constraints.get("conditions") or []:
+        condition_pool_id = str(rule_condition.get("pool_id") or "")
+        if not condition_pool_id or condition_pool_id not in catalog:
+            continue
+        if condition_pool_id in conditioned_pools:
+            continue
+        filter_conditions.append(rule_condition)
+        conditioned_pools.add(condition_pool_id)
 
     # 5. 未命中任何业务字段亦无任何条件 -> 反问或拒答
     if not matched_ids and not filter_conditions:
@@ -1664,6 +1625,18 @@ def _parse_dsl_mock(
             )
 
     time_range_payload = _build_time_range(q, catalog)
+    rule_time_range = rule_constraints.get("time_range")
+    if isinstance(rule_time_range, dict) and rule_time_range.get("time_pool_id"):
+        if not time_range_payload or str(time_range_payload.get("type") or "").upper() == "LATEST":
+            normalized_rule_time = {
+                "time_pool_id": rule_time_range.get("time_pool_id"),
+                "type": str(rule_time_range.get("type") or "LATEST").upper(),
+                "relative_unit": rule_time_range.get("relative_unit"),
+                "relative_value": rule_time_range.get("relative_value"),
+                "start_date": rule_time_range.get("start_date"),
+                "end_date": rule_time_range.get("end_date"),
+            }
+            time_range_payload = normalized_rule_time
 
     # 7.3 复杂波动率归因：包装为 COMPLEX_ANALYSIS + base_fetch_dsl
     if is_complex:
@@ -1847,6 +1820,36 @@ _TIME_PATTERNS = (
     re.compile(r"近\s*\d+\s*天"),
     re.compile(r"近\s*\d+\s*个月"),
 )
+
+
+def _parse_dsl_mock(
+    question: str,
+    recalled_pools: list[dict[str, Any]] | None = None,
+    domains: list[dict[str, Any]] | None = None,
+    grounding: ValueGroundingResult | None = None,
+) -> QueryDSL:
+    """Mock 解析入口：在确定性 DSL 上附带四件套上下文（命中规则/分组/噪声过滤数）。"""
+    dsl = _parse_dsl_mock_impl(
+        question, recalled_pools, domains=domains, grounding=grounding
+    )
+    q = str(question or "").strip()
+    context_pools = (
+        recalled_pools
+        if recalled_pools is not None
+        else list(recall_service.get_catalog().values())
+    )
+    try:
+        context = recall_service.resolve_quad_context(q, context_pools, domains)
+    except Exception:  # noqa: BLE001 - 四件套上下文失败不影响主解析结果
+        context = {
+            "triggered_rules": [],
+            "matched_field_groups": [],
+            "filtered_noise_count": recall_service.noise_count(),
+        }
+    dsl.triggered_rules = list(context.get("triggered_rules") or [])
+    dsl.matched_field_groups = list(context.get("matched_field_groups") or [])
+    dsl.filtered_noise_count = int(context.get("filtered_noise_count") or 0)
+    return dsl
 
 
 def _normalize_previous_dsl(previous_dsl: Any) -> dict[str, Any] | None:
@@ -3056,6 +3059,9 @@ async def parse_dsl_with_intent(
     engine_mode: str | None = None,
     sc_votes: int | None = None,
     _rewrite_result: Any = None,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
+    filtered_noise_count: int | None = None,
 ) -> ParseDslTurnResult:
     """多轮语义解析入口：上下文改写 + 召回 + 路由 + DSL/S2SQL 双引擎策略。"""
     q = (question or "").strip()
@@ -3166,6 +3172,38 @@ async def parse_dsl_with_intent(
         _catalog_for_turn(recalled_pools, previous_payload),
     )
     _finalize_turn_result(result, rewritten_q, recalled_pools, previous_payload)
+    if (
+        triggered_rules is None
+        or matched_field_groups is None
+        or filtered_noise_count is None
+    ):
+        quad_context = recall_service.resolve_quad_context(
+            effective_q, recalled_pools, domains
+        )
+    else:
+        quad_context = {}
+    resolved_triggered_rules = (
+        list(triggered_rules)
+        if triggered_rules is not None
+        else list(quad_context.get("triggered_rules") or [])
+    )
+    resolved_matched_groups = (
+        list(matched_field_groups)
+        if matched_field_groups is not None
+        else list(quad_context.get("matched_field_groups") or [])
+    )
+    resolved_noise_count = (
+        int(filtered_noise_count)
+        if filtered_noise_count is not None
+        else int(quad_context.get("filtered_noise_count") or 0)
+    )
+    result.triggered_rules = resolved_triggered_rules
+    result.matched_field_groups = resolved_matched_groups
+    result.filtered_noise_count = resolved_noise_count
+    if result.dsl is not None:
+        result.dsl.triggered_rules = resolved_triggered_rules
+        result.dsl.matched_field_groups = resolved_matched_groups
+        result.dsl.filtered_noise_count = resolved_noise_count
     if effective_engine == "S2SQL" and result.dsl.status == "READY":
         prompt_payload = s2sql_prompt_builder.build_s2sql_prompt(
             q,
@@ -3173,6 +3211,8 @@ async def parse_dsl_with_intent(
             few_shots=few_shots,
             value_grounding=result.value_grounding,
             domains=domains,
+            triggered_rules=resolved_triggered_rules,
+            matched_field_groups=resolved_matched_groups,
         )
     else:
         prompt_payload = prompt_builder.build_prompt(
@@ -3184,6 +3224,9 @@ async def parse_dsl_with_intent(
             previous_question=previous_question,
             history_brief=history_brief,
             prompt_mode=effective_mode,
+            triggered_rules=resolved_triggered_rules,
+            matched_field_groups=resolved_matched_groups,
+            filtered_noise_count=resolved_noise_count,
         )
     result.model_version = str(route.get("route_id") or "base-27b")
     result.adapter_model_name = str(

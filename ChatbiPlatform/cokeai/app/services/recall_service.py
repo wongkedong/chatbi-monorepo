@@ -27,6 +27,7 @@ from app.services import (
     embedding_service,
     graph_completion,
     reranker_service,
+    rule_matcher,
     value_grounding_service,
 )
 
@@ -59,6 +60,9 @@ _RELATIONS: list[dict[str, Any]] = []
 _OBJECTS: list[dict[str, Any]] = []
 _ACTIVE_ES_ALIAS: str = DEFAULT_ACTIVE_ES_ALIAS
 _RAG_CONFIG: dict[str, Any] = {}
+_FIELD_GROUPS: list[dict[str, Any]] = []
+_BUSINESS_RULES: list[dict[str, Any]] = []
+_NOISE_POOLS: list[dict[str, Any]] = []
 
 # 业务域加权系数
 DOMAIN_BOOST_WEIGHT = 1.5
@@ -117,6 +121,30 @@ def _parse_json_object(value: Any) -> dict[str, Any] | None:
     return None
 
 
+def _parse_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "y", "on"}:
+        return True
+    if text in {"0", "false", "no", "n", "off"}:
+        return False
+    return default
+
+
+def is_noise_pool(pool: dict[str, Any] | None) -> bool:
+    """AI 噪声列判定：ai_visible=False 或 is_join_only=True 的字段严禁进入召回与 Prompt。"""
+    if not isinstance(pool, dict):
+        return False
+    ai_visible = _parse_bool(pool.get("ai_visible"), True)
+    is_join_only = _parse_bool(pool.get("is_join_only"), False)
+    return (not ai_visible) or is_join_only
+
+
 def normalize_pool(raw: dict[str, Any]) -> dict[str, Any]:
     """将快照中的字段池记录规范化为召回索引统一结构。"""
     pool = raw or {}
@@ -134,6 +162,8 @@ def normalize_pool(raw: dict[str, Any]) -> dict[str, Any]:
     raw_object_ids = pool.get("object_ids")
     if raw_object_ids is None:
         raw_object_ids = pool.get("object_ids_json")
+    is_join_only = _parse_bool(pool.get("is_join_only"), False)
+    ai_visible = _parse_bool(pool.get("ai_visible"), not is_join_only)
     return {
         "pool_id": str(pool.get("pool_id") or ""),
         "pool_name": str(pool.get("pool_name") or ""),
@@ -158,7 +188,50 @@ def normalize_pool(raw: dict[str, Any]) -> dict[str, Any]:
         "object_ids": _parse_list(raw_object_ids),
         "dict_id": str(pool.get("dict_id") or "").strip() or None,
         "entity_id": str(pool.get("entity_id") or "").strip() or None,
+        "group_id": str(pool.get("group_id") or "").strip() or None,
+        "ai_visible": ai_visible,
+        "is_join_only": is_join_only,
     }
+
+
+def normalize_field_group(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """规范化字段分组（Aspect）记录。"""
+    group = raw or {}
+    group_id = str(group.get("group_id") or "").strip()
+    if not group_id:
+        return None
+    try:
+        sort_order = int(group.get("sort_order") or 0)
+    except (TypeError, ValueError):
+        sort_order = 0
+    keywords = _parse_list(group.get("trigger_keywords"))
+    pool_ids = _parse_list(group.get("pool_ids"))
+    return {
+        "group_id": group_id,
+        "entity_id": str(group.get("entity_id") or "").strip(),
+        "group_name": str(group.get("group_name") or "").strip(),
+        "trigger_keywords": keywords,
+        "sort_order": sort_order,
+        "description": str(group.get("description") or "").strip(),
+        "pool_ids": pool_ids,
+    }
+
+
+def _normalize_field_groups(
+    field_groups: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in field_groups or []:
+        if not isinstance(raw, dict):
+            continue
+        group = normalize_field_group(raw)
+        if group is None or group["group_id"] in seen:
+            continue
+        seen.add(group["group_id"])
+        result.append(group)
+    result.sort(key=lambda item: (item["sort_order"], item["group_id"]))
+    return result
 
 
 def normalize_broken_pool(raw: dict[str, Any]) -> dict[str, Any]:
@@ -246,6 +319,14 @@ def normalize_entity(raw: dict[str, Any]) -> dict[str, Any]:
         "source_object_id": str(entity.get("source_object_id") or ""),
         "target_code_pool_id": str(entity.get("target_code_pool_id") or ""),
         "records": records,
+        # Phase 10A/10B 业务实体元信息（干净四件套分组渲染与规则实体命中依赖）
+        "entity_id": str(entity.get("entity_id") or "").strip(),
+        "entity_name": str(entity.get("entity_name") or "").strip(),
+        "entity_type": str(entity.get("entity_type") or "").strip(),
+        "business_key_name": str(entity.get("business_key_name") or "").strip(),
+        "business_key_type": str(entity.get("business_key_type") or "").strip(),
+        "display_field_name": entity.get("display_field_name"),
+        "description": str(entity.get("description") or ""),
     }
 
 
@@ -394,8 +475,10 @@ def reload_snapshot(
     master_value_sources: list[dict[str, Any]] | None = None,
     master_aliases: list[dict[str, Any]] | None = None,
     entity_relations: list[dict[str, Any]] | None = None,
+    field_groups: list[dict[str, Any]] | None = None,
+    business_rules: list[dict[str, Any]] | None = None,
 ) -> int:
-    """线程安全热刷新全量快照（业务域/字段池/熔断池/实体/对象关系图/RAG 配置/值级锚定），返回健康字段池数量。"""
+    """线程安全热刷新全量快照（业务域/字段池/熔断池/实体/对象关系图/RAG 配置/值级锚定/字段分组/业务规则），返回健康字段池数量。"""
     (
         normalized_pools,
         normalized_domains,
@@ -417,6 +500,15 @@ def reload_snapshot(
     normalized_pools = [
         pool for pool in normalized_pools if pool["pool_id"] not in broken_ids
     ]
+    # Phase 10B：噪声列（ai_visible=False 或 is_join_only=True）硬隔离，严禁进入召回/索引/Prompt
+    noise_pools = [pool for pool in normalized_pools if is_noise_pool(pool)]
+    normalized_pools = [pool for pool in normalized_pools if not is_noise_pool(pool)]
+    normalized_groups = _normalize_field_groups(field_groups)
+    normalized_rules = [
+        copy.deepcopy(raw)
+        for raw in business_rules or []
+        if isinstance(raw, dict)
+    ]
     corpus = [tokenize(_pool_search_text(pool)) for pool in normalized_pools]
     bm25: BM25Okapi | None = None
     if corpus:
@@ -437,6 +529,7 @@ def reload_snapshot(
     with _LOCK:
         global _POOLS, _DOMAINS, _FEW_SHOTS, _ENTITIES, _BROKEN_POOLS, _BM25, _CORPUS_TOKENS
         global _RELATIONS, _OBJECTS, _ACTIVE_ES_ALIAS, _RAG_CONFIG
+        global _FIELD_GROUPS, _BUSINESS_RULES, _NOISE_POOLS
         _POOLS = normalized_pools
         _DOMAINS = normalized_domains
         _FEW_SHOTS = normalized_shots
@@ -448,7 +541,14 @@ def reload_snapshot(
         _OBJECTS = normalized_objects
         _ACTIVE_ES_ALIAS = resolved_alias
         _RAG_CONFIG = resolved_rag_config
+        _FIELD_GROUPS = normalized_groups
+        _BUSINESS_RULES = normalized_rules
+        _NOISE_POOLS = noise_pools
 
+    rule_matcher.reload_snapshot(
+        business_rules=normalized_rules,
+        entities=normalized_entities,
+    )
     graph_completion.reload_snapshot(
         relations=normalized_relations,
         objects=normalized_objects,
@@ -547,6 +647,29 @@ def get_catalog() -> dict[str, dict[str, Any]]:
 def get_domains() -> list[dict[str, Any]]:
     with _LOCK:
         return [copy.deepcopy(domain) for domain in _DOMAINS]
+
+
+def get_field_groups() -> list[dict[str, Any]]:
+    with _LOCK:
+        return [copy.deepcopy(group) for group in _FIELD_GROUPS]
+
+
+def get_business_rules() -> list[dict[str, Any]]:
+    with _LOCK:
+        return [copy.deepcopy(rule) for rule in _BUSINESS_RULES]
+
+
+def get_noise_pools() -> list[dict[str, Any]]:
+    with _LOCK:
+        return [copy.deepcopy(pool) for pool in _NOISE_POOLS]
+
+
+def noise_count() -> int:
+    with _LOCK:
+        return len(_NOISE_POOLS)
+
+
+get_noise_count = noise_count
 
 
 def get_rag_config() -> dict[str, Any]:
@@ -664,12 +787,393 @@ def _find_exact_match(pool: dict[str, Any], question: str) -> tuple[int, str] | 
     return best
 
 
-def _recall_pools_legacy(
+def match_field_groups(
+    question: str,
+    *,
+    entity_ids: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> list[dict[str, Any]]:
+    """字段分组（Aspect）主题召回：问句命中 group_name 或 trigger_keywords 时返回分组及成员字段池。"""
+    q = str(question or "").strip()
+    if not q:
+        return []
+    q_lower = q.casefold()
+    allowed_entities = {
+        str(item or "").strip() for item in (entity_ids or []) if str(item or "").strip()
+    }
+    with _LOCK:
+        groups = [copy.deepcopy(group) for group in _FIELD_GROUPS]
+        pools = [copy.deepcopy(pool) for pool in _POOLS if not is_noise_pool(pool)]
+    if not groups:
+        return []
+    pools_by_group: dict[str, list[dict[str, Any]]] = {}
+    for pool in pools:
+        group_id = str(pool.get("group_id") or "").strip()
+        if group_id:
+            pools_by_group.setdefault(group_id, []).append(pool)
+
+    matched: list[dict[str, Any]] = []
+    used_terms: dict[str, str] = {}
+    for group in groups:
+        group_id = str(group.get("group_id") or "").strip()
+        entity_id = str(group.get("entity_id") or "").strip()
+        if allowed_entities and entity_id and entity_id not in allowed_entities:
+            continue
+        terms: list[tuple[str, str]] = []
+        group_name = str(group.get("group_name") or "").strip()
+        if group_name:
+            terms.append((group_name, "group_name"))
+        for keyword in group.get("trigger_keywords") or []:
+            term = str(keyword or "").strip()
+            if term and all(term != existing for existing, _ in terms):
+                terms.append((term, "trigger_keyword"))
+        best: tuple[int, int, str, str] | None = None
+        for term, reason in terms:
+            position = q_lower.find(term.casefold())
+            if position < 0:
+                continue
+            candidate = (position, -len(term), term, reason)
+            if best is None or candidate < best:
+                best = candidate
+        if best is None:
+            continue
+        matched_term, reason = best[2], best[3]
+        if group_id in used_terms:
+            continue
+        used_terms[group_id] = matched_term
+        member_pools = pools_by_group.get(group_id, [])
+        member_ids: list[str] = []
+        for pool in member_pools:
+            pool_id = str(pool.get("pool_id") or "")
+            if pool_id and pool_id not in member_ids:
+                member_ids.append(pool_id)
+        for explicit_id in group.get("pool_ids") or []:
+            pool_id = str(explicit_id or "").strip()
+            if pool_id and pool_id not in member_ids:
+                member_ids.append(pool_id)
+        record = copy.deepcopy(group)
+        record["matched_term"] = matched_term
+        record["trigger_reason"] = reason
+        record["pool_ids"] = member_ids
+        record["pool_names"] = [
+            str(pool.get("pool_name") or pool.get("pool_id") or "")
+            for pool in member_pools
+            if str(pool.get("pool_id") or "") in member_ids
+        ]
+        matched.append(record)
+    return matched
+
+
+def _entity_ids_for_context(
+    pools: list[dict[str, Any]],
+    domains: list[dict[str, Any]] | None,
+) -> set[str]:
+    entity_ids: set[str] = set()
+    for pool in pools or []:
+        if not isinstance(pool, dict):
+            continue
+        entity_id = str(pool.get("entity_id") or "").strip()
+        if entity_id:
+            entity_ids.add(entity_id)
+    domain_ids = {
+        str(domain.get("domain_id") or "").strip()
+        for domain in domains or []
+        if isinstance(domain, dict) and str(domain.get("domain_id") or "").strip()
+    }
+    with _LOCK:
+        entities = [copy.deepcopy(entity) for entity in _ENTITIES]
+    for entity in entities:
+        entity_id = str(entity.get("entity_id") or "").strip()
+        entity_domain = str(entity.get("domain_id") or "").strip()
+        if entity_id and entity_domain and entity_domain in domain_ids:
+            entity_ids.add(entity_id)
+    return entity_ids
+
+
+def _rule_referenced_pool_ids(triggered_rules: list[dict[str, Any]]) -> list[str]:
+    pool_ids: list[str] = []
+
+    def _add(value: Any) -> None:
+        text = str(value or "").strip()
+        if text and text not in pool_ids:
+            pool_ids.append(text)
+
+    constraints = rule_matcher.extract_rule_constraints(triggered_rules)
+    for condition in constraints.get("conditions") or []:
+        _add(condition.get("pool_id"))
+    time_range = constraints.get("time_range") or {}
+    if isinstance(time_range, dict):
+        _add(time_range.get("time_pool_id"))
+    for rule in triggered_rules or []:
+        expr = rule.get("filter_expr_json") if isinstance(rule, dict) else None
+        if isinstance(expr, dict):
+            for key in ("pool_id", "time_pool_id", "value_pool_id", "target_pool_id"):
+                _add(expr.get(key))
+            for item in expr.get("conditions") or []:
+                if isinstance(item, dict):
+                    _add(item.get("pool_id"))
+    return pool_ids
+
+
+def _augment_recall_context(
+    question: str,
+    pools: list[dict[str, Any]],
+    domains: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """将命中的字段分组字段与规则引用字段补齐进候选集，并返回四件套上下文。"""
+    base_pools = [
+        copy.deepcopy(pool)
+        for pool in (pools or [])
+        if isinstance(pool, dict) and not is_noise_pool(pool)
+    ]
+    with _LOCK:
+        catalog = {
+            str(pool.get("pool_id") or ""): copy.deepcopy(pool)
+            for pool in _POOLS
+            if pool.get("pool_id") and not is_noise_pool(pool)
+        }
+    entity_ids = _entity_ids_for_context(base_pools, domains)
+    matched_groups = match_field_groups(question, entity_ids=entity_ids or None)
+    existing_ids = {
+        str(pool.get("pool_id") or "") for pool in base_pools if pool.get("pool_id")
+    }
+    augmented = list(base_pools)
+    for group in matched_groups:
+        for pool_id in group.get("pool_ids") or []:
+            pool_id = str(pool_id or "")
+            if not pool_id or pool_id in existing_ids or pool_id not in catalog:
+                continue
+            added = copy.deepcopy(catalog[pool_id])
+            if is_noise_pool(added):
+                continue
+            added["matched_by"] = "field_group"
+            added["matched_group_id"] = str(group.get("group_id") or "")
+            added["matched_term"] = str(group.get("matched_term") or "")
+            added["score"] = float(added.get("score") or 0.0)
+            augmented.append(added)
+            existing_ids.add(pool_id)
+    triggered_rules = rule_matcher.match_rules(
+        question,
+        domains=domains,
+        recalled_pools=augmented,
+        entity_ids=entity_ids or None,
+    )
+    for pool_id in _rule_referenced_pool_ids(triggered_rules):
+        if not pool_id or pool_id in existing_ids or pool_id not in catalog:
+            continue
+        added = copy.deepcopy(catalog[pool_id])
+        if is_noise_pool(added):
+            continue
+        added["matched_by"] = "business_rule"
+        added["score"] = float(added.get("score") or 0.0)
+        augmented.append(added)
+        existing_ids.add(pool_id)
+    if triggered_rules:
+        triggered_rules = rule_matcher.match_rules(
+            question,
+            domains=domains,
+            recalled_pools=augmented,
+            entity_ids=entity_ids or None,
+        )
+    return {
+        "pools": augmented,
+        "matched_field_groups": matched_groups,
+        "triggered_rules": triggered_rules,
+        "filtered_noise_count": noise_count(),
+    }
+
+
+def resolve_quad_context(
+    question: str,
+    pools: list[dict[str, Any]] | None,
+    domains: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """根据已召回候选计算四件套上下文（不修改候选列表）。"""
+    safe_pools = [
+        pool
+        for pool in (pools or [])
+        if isinstance(pool, dict) and not is_noise_pool(pool)
+    ]
+    entity_ids = _entity_ids_for_context(safe_pools, domains)
+    matched_groups = match_field_groups(question, entity_ids=entity_ids or None)
+    triggered_rules = rule_matcher.match_rules(
+        question,
+        domains=domains,
+        recalled_pools=safe_pools,
+        entity_ids=entity_ids or None,
+    )
+    return {
+        "matched_field_groups": matched_groups,
+        "triggered_rules": triggered_rules,
+        "filtered_noise_count": noise_count(),
+    }
+
+
+def render_grouped_field_view(
+    recalled_pools: list[dict[str, Any]] | None,
+    *,
+    field_groups: list[dict[str, Any]] | None = None,
+    entities: list[dict[str, Any]] | None = None,
+    matched_groups: list[dict[str, Any]] | None = None,
+    include_details: bool = True,
+) -> str:
+    """将语义字段按“实体 → 字段分组”分层缩进渲染为干净四件套 Prompt 视图。"""
+    pools = [
+        copy.deepcopy(pool)
+        for pool in (recalled_pools or [])
+        if isinstance(pool, dict) and not is_noise_pool(pool)
+    ]
+    if not pools:
+        return ""
+    if field_groups is None:
+        groups = get_field_groups()
+    else:
+        groups = [
+            group
+            for raw in field_groups
+            if isinstance(raw, dict)
+            and (group := normalize_field_group(raw)) is not None
+        ]
+        groups.sort(key=lambda item: (item["sort_order"], item["group_id"]))
+    if entities is None:
+        with _LOCK:
+            entity_meta_list = [copy.deepcopy(entity) for entity in _ENTITIES]
+    else:
+        entity_meta_list = [copy.deepcopy(entity) for entity in entities if isinstance(entity, dict)]
+    with _LOCK:
+        domains = [copy.deepcopy(domain) for domain in _DOMAINS]
+    entity_meta_by_id = {
+        str(meta.get("entity_id") or "").strip(): meta
+        for meta in entity_meta_list
+        if str(meta.get("entity_id") or "").strip()
+    }
+    domain_entity_name = {
+        str(domain.get("domain_id") or "").strip(): str(domain.get("entity_name") or "").strip()
+        for domain in domains
+        if str(domain.get("domain_id") or "").strip()
+    }
+    matched_group_ids = {
+        str(group.get("group_id") or "")
+        for group in matched_groups or []
+        if isinstance(group, dict) and group.get("group_id")
+    }
+    group_by_id = {group["group_id"]: group for group in groups}
+
+    entity_order: list[str] = []
+    pools_by_entity: dict[str, list[dict[str, Any]]] = {}
+    for pool in pools:
+        entity_id = str(pool.get("entity_id") or "").strip()
+        if not entity_id:
+            group_id = str(pool.get("group_id") or "").strip()
+            entity_id = (
+                str((group_by_id.get(group_id) or {}).get("entity_id") or "").strip()
+                or str(pool.get("domain_id") or "").strip()
+                or "__default__"
+            )
+        if entity_id not in pools_by_entity:
+            pools_by_entity[entity_id] = []
+            entity_order.append(entity_id)
+        pools_by_entity[entity_id].append(pool)
+
+    lines: list[str] = []
+    for entity_id in entity_order:
+        entity_pools = pools_by_entity.get(entity_id) or []
+        meta = entity_meta_by_id.get(entity_id) or {}
+        entity_name = (
+            str(meta.get("entity_name") or meta.get("display_name") or "").strip()
+            or domain_entity_name.get(entity_id, "")
+            or entity_id
+        )
+        display_entity_id = entity_id if entity_id != "__default__" else ""
+        displayed_id = str(meta.get("entity_id") or display_entity_id or "").strip()
+        business_key_name = str(meta.get("business_key_name") or "").strip()
+        if not business_key_name:
+            for pool in entity_pools:
+                pool_name = str(pool.get("pool_name") or "").strip()
+                if "代码" in pool_name or str(pool.get("pool_id") or "").endswith("_code"):
+                    business_key_name = pool_name
+                    break
+        header = f"[实体: {entity_name}"
+        if displayed_id:
+            header += f" ({displayed_id})"
+        header += "]"
+        if business_key_name:
+            header += f"（业务主键: {business_key_name}）"
+        lines.append(header)
+
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for pool in entity_pools:
+            group_id = str(pool.get("group_id") or "").strip()
+            grouped.setdefault(group_id, []).append(pool)
+
+        ordered_group_ids: list[str] = []
+        for group in groups:
+            group_id = group["group_id"]
+            if group_id in grouped and group_id not in ordered_group_ids:
+                ordered_group_ids.append(group_id)
+        for group_id in grouped:
+            if group_id not in ordered_group_ids:
+                ordered_group_ids.append(group_id)
+
+        for index, group_id in enumerate(ordered_group_ids):
+            branch = "└─" if index == len(ordered_group_ids) - 1 else "├─"
+            group_meta = group_by_id.get(group_id) or {}
+            group_name = (
+                str(group_meta.get("group_name") or "").strip()
+                or ("其他" if not group_id else group_id)
+            )
+            hit_mark = "（命中主题）" if group_id and group_id in matched_group_ids else ""
+            group_pools = grouped.get(group_id) or []
+            if include_details:
+                field_names = ", ".join(
+                    str(pool.get("pool_name") or pool.get("pool_id") or "")
+                    for pool in group_pools
+                )
+                lines.append(f"  {branch} {group_name}{hit_mark}: {field_names}")
+                detail_prefix = "     " if branch == "└─" else "  │  "
+                for pool in group_pools:
+                    pool_id = str(pool.get("pool_id") or "")
+                    pool_name = str(pool.get("pool_name") or pool_id)
+                    parts = [f"{pool_name} ({pool_id})"]
+                    desc = str(pool.get("pool_desc") or pool.get("column_comment") or "").strip()
+                    if desc:
+                        parts.append(desc)
+                    parts.append(f"类型:{pool.get('data_type') or 'STRING'}")
+                    if pool.get("unit"):
+                        parts.append(f"单位:{pool.get('unit')}")
+                    if pool.get("is_time_axis"):
+                        parts.append("时间轴:是")
+                    synonyms = pool.get("synonyms") or []
+                    if synonyms:
+                        parts.append(f"同义词:{'/'.join(str(item) for item in synonyms)}")
+                    enum_values = pool.get("enum_values")
+                    if isinstance(enum_values, dict) and enum_values:
+                        parts.append(
+                            "枚举:"
+                            + json.dumps(enum_values, ensure_ascii=False, separators=(",", ":"))
+                        )
+                    if str(pool.get("pool_kind") or "BASE").upper() == "FORMULA" or pool.get("formula_expr"):
+                        parts.append(f"公式:{pool.get('formula_expr') or ''}")
+                        deps = pool.get("formula_deps") or []
+                        if deps:
+                            parts.append(f"公式依赖:{'/'.join(str(item) for item in deps)}")
+                    if pool.get("entity_index_key"):
+                        parts.append(f"实体索引键:{pool.get('entity_index_key')}")
+                    lines.append(f"{detail_prefix}- " + " | ".join(parts))
+            else:
+                field_names = ", ".join(
+                    f"{pool.get('pool_name') or pool.get('pool_id')}({pool.get('pool_id') or ''})"
+                    for pool in group_pools
+                )
+                lines.append(f"  {branch} {group_name}{hit_mark}: {field_names}")
+    return "\n".join(lines)
+
+
+def _recall_pools_legacy_base(
     question: str,
     top_k: int = 15,
     domains: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """兼容旧接口的本地内存混合召回：精确同义词/名称置顶 + BM25 + 域加权。"""
+    """本地内存混合召回原始实现（未做分组/规则扩充）。"""
     if top_k <= 0:
         return []
     with _LOCK:
@@ -780,6 +1284,37 @@ def _recall_pools_legacy(
             record["grounded"] = True
         results.append(record)
     return results
+
+
+def _recall_pools_legacy_with_context(
+    question: str,
+    top_k: int = 15,
+    domains: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    q = str(question or "").strip()
+    matched_domains = domains if domains is not None else match_domains(q)
+    base_results = _recall_pools_legacy_base(q, top_k=top_k, domains=matched_domains)
+    context = _augment_recall_context(q, base_results, matched_domains)
+    return {
+        "pools": context["pools"],
+        "domains": matched_domains,
+        "triggered_rules": context["triggered_rules"],
+        "matched_field_groups": context["matched_field_groups"],
+        "filtered_noise_count": context["filtered_noise_count"],
+    }
+
+
+def _recall_pools_legacy(
+    question: str,
+    top_k: int = 15,
+    domains: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """兼容旧接口的本地内存混合召回：精确同义词/名称置顶 + BM25 + 域加权 + 四件套补齐。"""
+    if top_k <= 0:
+        return []
+    return _recall_pools_legacy_with_context(
+        question, top_k=top_k, domains=domains
+    )["pools"]
 
 
 # ---------------------------------------------------------------------------
@@ -1620,20 +2155,27 @@ def debug_recall(
                 degraded["rerank_error"] = str(exc)
                 reranked.append(degraded)
 
-    completed_pools = list(reranked)
+    matched_domains = match_domains(q)
+    context = _augment_recall_context(q, list(reranked), matched_domains)
+    candidate_pools = context["pools"]
+    matched_field_groups = context["matched_field_groups"]
+    triggered_rules = context["triggered_rules"]
+    filtered_noise_count = context["filtered_noise_count"]
+
+    completed_pools = list(candidate_pools)
     graph_completed: list[dict[str, Any]] = []
     relation_hints: list[str] = []
     relation_hint = ""
     paths: list[list[str]] = []
-    if reranked:
+    if candidate_pools:
         try:
             graph_result = graph_completion.complete_topology(
-                reranked,
+                candidate_pools,
                 question=q,
                 pool_catalog=catalog,
                 broken_pool_ids=broken_ids,
             )
-            completed_pools = graph_result.get("pools") or reranked
+            completed_pools = graph_result.get("pools") or candidate_pools
             graph_completed = graph_result.get("graph_completed") or []
             relation_hints = graph_result.get("relation_hints") or []
             relation_hint = str(graph_result.get("relation_hint") or "")
@@ -1645,6 +2187,10 @@ def debug_recall(
     completed_pools = _enforce_grounded_pools(
         completed_pools, anchored_ids, catalog, grounding_result
     )
+    # 最终防线：任何噪声列都不得进入返回结果
+    completed_pools = [
+        pool for pool in completed_pools if not is_noise_pool(pool)
+    ]
 
     total_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
@@ -1662,6 +2208,10 @@ def debug_recall(
         "final_results": completed_pools,
         "recommended_pools": completed_pools,
         "value_grounding": grounding_result.model_dump(mode="json"),
+        "matched_domains": matched_domains,
+        "triggered_rules": triggered_rules,
+        "matched_field_groups": matched_field_groups,
+        "filtered_noise_count": filtered_noise_count,
         "params": {
             "bm25_weight": resolved_bm25_weight,
             "vector_weight": resolved_vector_weight,
@@ -1684,14 +2234,45 @@ def recall_pools(
     """优先走 ES 三路混合召回 + RRF + Rerank + 图补全；不可用时回退本地 BM25。"""
     if top_k <= 0:
         return []
+    return recall_with_context(question, top_k=top_k, domains=domains)["pools"]
+
+
+def recall_with_context(
+    question: str,
+    top_k: int = 15,
+    domains: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """召回候选字段并返回完整四件套上下文（实体/分组/规则/噪声过滤数）。"""
+    if top_k <= 0:
+        return {
+            "pools": [],
+            "domains": list(domains or []),
+            "triggered_rules": [],
+            "matched_field_groups": [],
+            "filtered_noise_count": noise_count(),
+        }
     try:
         diagnostics = debug_recall(question, es_index_name=None, top_k=top_k)
-        final_results = diagnostics.get("recommended_pools") or []
+        final_results = (
+            diagnostics.get("recommended_pools")
+            or diagnostics.get("final_results")
+            or []
+        )
         if final_results:
-            return final_results
+            return {
+                "pools": final_results,
+                "domains": diagnostics.get("matched_domains") or list(domains or []),
+                "triggered_rules": diagnostics.get("triggered_rules") or [],
+                "matched_field_groups": diagnostics.get("matched_field_groups") or [],
+                "filtered_noise_count": int(
+                    diagnostics.get("filtered_noise_count") or 0
+                ),
+            }
     except Exception as exc:  # noqa: BLE001 - ES 未启用/别名缺失时保持旧召回兼容
         logger.debug("ES 混合召回不可用，回退本地 BM25：%s", exc)
-    return _recall_pools_legacy(question, top_k=top_k, domains=domains)
+    return _recall_pools_legacy_with_context(
+        question, top_k=top_k, domains=domains
+    )
 
 
 def _few_shot_similarity(question: str, shot: dict[str, Any]) -> float:

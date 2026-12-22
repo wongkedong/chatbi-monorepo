@@ -59,6 +59,9 @@ class LlmTelemetry(BaseModel):
     corrected_s2sql: str | None = None
     sc_consensus_score: float | None = None
     rule_corrections: list[str] = Field(default_factory=list)
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
 
 
 class DslStatus(str, Enum):
@@ -312,6 +315,9 @@ class QueryDSL(_DslModel):
     value_grounding: ValueGroundingResult | None = None
     role_options: list[RoleClarifyOption] = Field(default_factory=list)
     entity_value: str | None = None
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
 
     @field_validator("filters", mode="before")
     @classmethod

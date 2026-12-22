@@ -57,6 +57,8 @@ class ReloadRequest(BaseModel):
     master_value_sources: list[dict[str, Any]] | None = None
     master_aliases: list[dict[str, Any]] | None = None
     entity_relations: list[dict[str, Any]] | None = None
+    field_groups: list[dict[str, Any]] | None = None
+    business_rules: list[dict[str, Any]] | None = None
     active_es_alias: str | None = None
     rag_config: dict[str, Any] | None = None
 
@@ -114,6 +116,9 @@ class ParseDslResponse(BaseModel):
     corrected_s2sql: str | None = None
     sc_consensus_score: float | None = None
     rule_corrections: list[str] = Field(default_factory=list)
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
 
 
 class PromptPreviewRequest(BaseModel):
@@ -128,6 +133,9 @@ class PromptPreviewResponse(BaseModel):
     user_prompt: str
     estimated_tokens: int
     prompt_mode: str = "FULL"
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
 
 
 class EntityGroundRequest(BaseModel):
@@ -222,6 +230,10 @@ class RagDebugRecallResponse(BaseModel):
     final_results: list[dict[str, Any]] = Field(default_factory=list)
     recommended_pools: list[dict[str, Any]] = Field(default_factory=list)
     value_grounding: dict[str, Any] = Field(default_factory=dict)
+    matched_domains: list[dict[str, Any]] = Field(default_factory=list)
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
     params: dict[str, Any] = Field(default_factory=dict)
     total_ms: float = 0.0
 
@@ -244,10 +256,14 @@ async def reload_index(payload: ReloadRequest) -> ReloadResponse:
     master_value_sources = payload.master_value_sources or []
     master_aliases = payload.master_aliases or []
     entity_relations = payload.entity_relations or []
+    field_groups = payload.field_groups or []
+    business_rules = payload.business_rules or []
     active_es_alias = payload.active_es_alias
     rag_config = payload.rag_config or {}
     model_routes = payload.model_routes
-    should_fetch_pools = not (domains or pools or few_shots or entities)
+    should_fetch_pools = not (
+        domains or pools or few_shots or entities or field_groups or business_rules
+    )
     sync_entity_index = payload.entities is not None
 
     if should_fetch_pools:
@@ -264,6 +280,8 @@ async def reload_index(payload: ReloadRequest) -> ReloadResponse:
             master_value_sources = snapshot.get("master_value_sources") or []
             master_aliases = snapshot.get("master_aliases") or []
             entity_relations = snapshot.get("entity_relations") or []
+            field_groups = snapshot.get("field_groups") or []
+            business_rules = snapshot.get("business_rules") or []
             active_es_alias = snapshot.get("active_es_alias") or active_es_alias
             if not rag_config:
                 rag_config = snapshot.get("rag_config") or {}
@@ -285,6 +303,8 @@ async def reload_index(payload: ReloadRequest) -> ReloadResponse:
             master_value_sources = []
             master_aliases = []
             entity_relations = []
+            field_groups = []
+            business_rules = []
             sync_entity_index = False
 
     if model_routes is not None:
@@ -306,6 +326,8 @@ async def reload_index(payload: ReloadRequest) -> ReloadResponse:
         master_value_sources=master_value_sources,
         master_aliases=master_aliases,
         entity_relations=entity_relations,
+        field_groups=field_groups,
+        business_rules=business_rules,
     )
     if sync_entity_index:
         try:
@@ -380,9 +402,10 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         else question
     )
     matched_domains = recall_service.match_domains(effective_question)
-    recalled_pools = recall_service.recall_pools(
+    recall_context = recall_service.recall_with_context(
         effective_question, top_k=payload.top_k, domains=matched_domains
     )
+    recalled_pools = recall_context.get("pools") or []
     matched_few_shots = recall_service.recall_few_shots(
         effective_question, domains=matched_domains, top_k=3
     )
@@ -400,6 +423,9 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         engine_mode=payload.engine_mode,
         sc_votes=payload.sc_votes,
         _rewrite_result=rewrite_result,
+        triggered_rules=recall_context.get("triggered_rules") or [],
+        matched_field_groups=recall_context.get("matched_field_groups") or [],
+        filtered_noise_count=int(recall_context.get("filtered_noise_count") or 0),
     )
     elapsed = time.perf_counter() - started
     llm_latency_ms = int(elapsed * 1000)
@@ -447,6 +473,9 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         corrected_s2sql=result.corrected_s2sql,
         sc_consensus_score=result.sc_consensus_score,
         rule_corrections=list(result.rule_corrections),
+        triggered_rules=list(result.triggered_rules),
+        matched_field_groups=list(result.matched_field_groups),
+        filtered_noise_count=int(result.filtered_noise_count),
     )
 
 
@@ -471,6 +500,9 @@ async def preview_prompt(payload: PromptPreviewRequest) -> PromptPreviewResponse
         user_prompt=str(preview.get("user_prompt") or ""),
         estimated_tokens=int(preview.get("estimated_tokens") or 0),
         prompt_mode=str(preview.get("prompt_mode") or "FULL"),
+        triggered_rules=list(preview.get("triggered_rules") or []),
+        matched_field_groups=list(preview.get("matched_field_groups") or []),
+        filtered_noise_count=int(preview.get("filtered_noise_count") or 0),
     )
 
 

@@ -46,6 +46,8 @@ async def lifespan(app: FastAPI):
                 master_value_sources=snapshot.get("master_value_sources") or [],
                 master_aliases=snapshot.get("master_aliases") or [],
                 entity_relations=snapshot.get("entity_relations") or [],
+                field_groups=snapshot.get("field_groups") or [],
+                business_rules=snapshot.get("business_rules") or [],
             )
             if snapshot.get("model_routes"):
                 from app.services import model_router
