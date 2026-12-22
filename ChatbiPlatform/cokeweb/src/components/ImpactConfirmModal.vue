@@ -51,7 +51,7 @@ const affectedGroups = computed<Array<{ key: string; title: string; items: Affec
   if (!current) return []
   const groups = [
     { key: 'objects', title: '受影响数据对象', items: current.affected_objects || [] },
-    { key: 'pools', title: '受影响基础字段池', items: current.affected_field_pools || [] },
+    { key: 'pools', title: '受影响基础语义字段', items: current.affected_field_pools || [] },
     { key: 'formulas', title: '受影响衍生公式池', items: current.affected_formula_pools || [] },
     { key: 'subscriptions', title: '受影响定时订阅', items: current.affected_subscriptions || [] },
     { key: 'favorites', title: '受影响常用收藏', items: current.affected_favorites || [] },
@@ -127,7 +127,7 @@ const affectedGroups = computed<Array<{ key: string; title: string; items: Affec
             </div>
           </div>
           <div class="rounded-lg border border-emerald-100 bg-emerald-50/60 px-2 py-1.5">
-            <div class="text-slate-500">基础字段池</div>
+            <div class="text-slate-500">基础语义字段</div>
             <div class="text-base font-bold text-emerald-700">
               {{ (props.result.affected_field_pools || []).length }}
             </div>

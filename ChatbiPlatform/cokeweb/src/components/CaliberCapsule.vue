@@ -473,7 +473,7 @@ function applyTimeEdit(): void {
   if (!cloned) return
   const poolId = timePoolId.value
   if (!poolId) {
-    draftError.value = '当前查询缺少时间轴字段池，无法微调时间口径'
+    draftError.value = '当前查询缺少时间轴语义字段，无法微调时间口径'
     return
   }
   const nextTime: Record<string, unknown> =
@@ -752,7 +752,7 @@ async function copyText(text: string | null | undefined, label: string): Promise
             </div>
           </div>
           <div v-if="props.card?.grounding_notes?.length" class="flex flex-wrap items-center gap-1">
-            <span class="text-slate-400">实体对齐</span>
+            <span class="text-slate-400">实体值对齐</span>
             <span
               v-for="(note, idx) in props.card.grounding_notes"
               :key="idx"

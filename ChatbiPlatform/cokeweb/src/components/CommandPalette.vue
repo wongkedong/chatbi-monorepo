@@ -116,7 +116,7 @@ function handleKeydown(event: KeyboardEvent): void {
             v-model="query"
             type="text"
             class="min-w-0 flex-1 bg-transparent text-sm text-slate-800 outline-none placeholder:text-slate-400"
-            placeholder="搜索功能模块，如：实体、字典、安全策略、映射总览…"
+            placeholder="搜索功能模块，如：数据源、数据对象、业务规则、问答样例、血缘…"
             aria-label="快捷跳转搜索"
             @keydown="handleKeydown"
           />

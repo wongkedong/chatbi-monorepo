@@ -91,7 +91,7 @@ const nodeTypeMeta: Record<string, NodeTypeMeta> = {
     column: 1,
   },
   FIELD_POOL: {
-    label: '基础字段池',
+    label: '基础语义字段',
     color: '#059669',
     border: '#059669',
     bg: '#ecfdf5',
@@ -312,7 +312,7 @@ const affectedGroups = computed<
   if (!current) return []
   const groups = [
     { key: 'objects', title: '受影响数据对象', items: current.affected_objects || [] },
-    { key: 'pools', title: '受影响基础字段池', items: current.affected_field_pools || [] },
+    { key: 'pools', title: '受影响基础语义字段', items: current.affected_field_pools || [] },
     { key: 'formulas', title: '受影响衍生公式池', items: current.affected_formula_pools || [] },
     { key: 'subscriptions', title: '受影响定时订阅', items: current.affected_subscriptions || [] },
     { key: 'favorites', title: '受影响常用收藏', items: current.affected_favorites || [] },
@@ -432,7 +432,7 @@ function edgeFullDescription(edge: LineageEdgeOut): string {
     details.push(meta.is_primary ? '主映射' : '副映射')
   }
   if (meta.formula_expr) details.push(`公式: ${meta.formula_expr}`)
-  if (meta.dep_pool_id) details.push(`依赖字段池: ${meta.dep_pool_id}`)
+  if (meta.dep_pool_id) details.push(`依赖语义字段: ${meta.dep_pool_id}`)
   if (meta.cron_expr) details.push(`调度: ${meta.cron_expr}`)
   if (meta.datasource_id) details.push(`数据源: ${meta.datasource_id}`)
   const detailText = details.length ? ` ｜ ${details.join('；')}` : ''
@@ -1164,7 +1164,7 @@ defineExpose({
       </div>
 
       <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <span>五级结构：物理表 → 数据对象 → 基础字段池 → 衍生公式池 → 订阅 / 收藏</span>
+        <span>五级结构：物理表 → 数据对象 → 基础语义字段 → 衍生公式池 → 订阅 / 收藏</span>
         <span>点击任意节点 Focus 聚焦上下游链路，点击画布空白处恢复全图；悬浮连线查看完整说明</span>
       </div>
     </div>
@@ -1270,7 +1270,7 @@ defineExpose({
               <div class="text-base font-bold text-indigo-700">{{ (impact.affected_objects || []).length }}</div>
             </div>
             <div class="rounded-lg border border-emerald-100 bg-emerald-50/60 px-2 py-1.5">
-              <div class="text-slate-500">基础字段池</div>
+              <div class="text-slate-500">基础语义字段</div>
               <div class="text-base font-bold text-emerald-700">{{ (impact.affected_field_pools || []).length }}</div>
             </div>
             <div class="rounded-lg border border-violet-100 bg-violet-50/60 px-2 py-1.5">
@@ -1310,7 +1310,7 @@ defineExpose({
             v-else
             class="rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400"
           >
-            该节点变更未波及任何下游对象、字段池、公式池、订阅或收藏。
+            该节点变更未波及任何下游对象、语义字段、公式池、订阅或收藏。
           </div>
         </template>
         <div v-else class="text-xs text-slate-400">点击节点后将在此展示影响评估详情。</div>

@@ -338,7 +338,7 @@ async function saveObjectAndNext(): Promise<void> {
       }
       await api.createObject(payload)
       wizard.objectSaved = true
-      showToast('数据对象已创建，已进入字段池批量建池')
+      showToast('数据对象已创建，已进入语义字段批量建池')
     } else {
       const payload: DataObjectUpdate = {
         obj_name: objName,
@@ -392,7 +392,7 @@ async function runBatchCreate(): Promise<void> {
     })
     wizard.batchResult = result
     showToast(
-      `批量建池完成：新建 ${result.created_pools} 个字段池、${result.created_mappings} 条映射` +
+      `批量建池完成：新建 ${result.created_pools} 个语义字段、${result.created_mappings} 条映射` +
         (result.skipped?.length ? `，跳过 ${result.skipped.length} 项` : ''),
     )
     emit('reload')
@@ -427,14 +427,14 @@ async function applyRlsBinding(): Promise<void> {
 async function applyMaskingRule(): Promise<void> {
   if (wizard.savingOptional) return
   if (!wizard.maskingPoolId) {
-    wizard.error = '请选择需要配置脱敏规则的字段池'
+    wizard.error = '请选择需要配置脱敏规则的语义字段'
     return
   }
   wizard.savingOptional = true
   wizard.error = ''
   try {
     await api.updatePool(wizard.maskingPoolId, { masking_rule: wizard.maskingRule })
-    showToast('字段池脱敏规则已更新')
+    showToast('语义字段脱敏规则已更新')
     emit('reload')
   } catch (error) {
     wizard.error = `配置脱敏失败：${errorMessage(error)}`
@@ -487,10 +487,10 @@ async function saveWizardEdge(payload: EdgeCreate | EdgeUpdate): Promise<void> {
   try {
     if (edgeDrawer.mode === 'create') {
       await api.createEdge(payload as EdgeCreate)
-      showToast('对象关联关系已创建')
+      showToast('物理对象关系已创建')
     } else if (edgeDrawer.edge) {
       await api.updateEdge(edgeDrawer.edge.edge_id, payload as EdgeUpdate)
-      showToast('对象关联关系已更新')
+      showToast('物理对象关系已更新')
     }
     edgeDrawer.open = false
     emit('reload')
@@ -507,7 +507,7 @@ async function deleteWizardEdge(edge: EdgeOut): Promise<void> {
   edgeDrawer.error = ''
   try {
     await api.deleteEdge(edge.edge_id)
-    showToast('对象关联关系已删除')
+    showToast('物理对象关系已删除')
     edgeDrawer.open = false
     emit('reload')
   } catch (error) {
@@ -565,7 +565,7 @@ async function nextStep(): Promise<void> {
   }
   if (currentStep.value === 3) {
     if (!wizard.batchResult) {
-      wizard.error = '请先点击「一键批量生成字段池与映射」完成建池'
+      wizard.error = '请先点击「一键批量生成语义字段与映射」完成建池'
       return
     }
     currentStep.value = 4
@@ -903,7 +903,7 @@ function finishWizard(): void {
         <div v-else-if="currentStep === 3" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="text-xs font-semibold text-slate-700">3. 勾选物理列一键批量创建字段池与映射</div>
+              <div class="text-xs font-semibold text-slate-700">3. 勾选物理列一键批量创建语义字段与映射</div>
               <div class="mt-0.5 text-[11px] text-slate-400">
                 行内可微调中文名与聚合规则，提交后单事务原子落库并自动刷新血缘与 cokeai 索引。
               </div>
@@ -919,7 +919,7 @@ function finishWizard(): void {
                 <tr>
                   <th class="px-3 py-2 text-left font-medium">选择</th>
                   <th class="px-3 py-2 text-left font-medium">物理列 / 推断类型</th>
-                  <th class="px-3 py-2 text-left font-medium">字段池 ID</th>
+                  <th class="px-3 py-2 text-left font-medium">语义字段 ID</th>
                   <th class="px-3 py-2 text-left font-medium">中文名</th>
                   <th class="px-3 py-2 text-left font-medium">聚合规则</th>
                   <th class="px-3 py-2 text-left font-medium">主映射/时间轴</th>
@@ -986,13 +986,13 @@ function finishWizard(): void {
               class="rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               @click="runBatchCreate"
             >
-              {{ wizard.batchLoading ? '批量建池中…' : '一键批量生成字段池与映射' }}
+              {{ wizard.batchLoading ? '批量建池中…' : '一键批量生成语义字段与映射' }}
             </button>
             <div
               v-if="wizard.batchResult"
               class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-700"
             >
-              新建字段池 {{ wizard.batchResult.created_pools }} 个 · 新建映射
+              新建语义字段 {{ wizard.batchResult.created_pools }} 个 · 新建映射
               {{ wizard.batchResult.created_mappings }} 条
               <span v-if="wizard.batchResult.skipped?.length">
                 · 跳过 {{ wizard.batchResult.skipped.length }} 项
@@ -1041,13 +1041,13 @@ function finishWizard(): void {
               </div>
             </div>
             <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
-              <div class="text-xs font-semibold text-slate-700">选配：字段池脱敏规则</div>
+              <div class="text-xs font-semibold text-slate-700">选配：语义字段脱敏规则</div>
               <div class="mt-2 space-y-2">
                 <select
                   v-model="wizard.maskingPoolId"
                   class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="">选择字段池</option>
+                  <option value="">选择语义字段</option>
                   <option v-for="pool in wizardObjectPools" :key="pool.pool_id" :value="pool.pool_id">
                     {{ pool.pool_name }}（{{ pool.pool_id }}）
                   </option>

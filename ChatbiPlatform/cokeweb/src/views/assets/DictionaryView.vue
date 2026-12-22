@@ -399,7 +399,7 @@ function directionLabel(direction?: string): string {
   <section class="space-y-4">
     <PageHeader
       title="标准字典管理"
-      description="维护逻辑码、标准中文名、业务同义词与默认物理值，并支持按数据源 / 对象配置差异化物理值覆盖；内置正反向翻译实时测试条。"
+      description="维护标准字典的逻辑码、中文名、业务同义词与分数据源物理值覆盖并内置正反向翻译预览，为枚举过滤翻译与口径对齐提供统一码表。"
     >
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
         字典 <span class="font-semibold text-slate-900">{{ dictionaries.length }}</span>

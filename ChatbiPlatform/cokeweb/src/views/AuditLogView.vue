@@ -146,7 +146,7 @@ function formatJson(value: unknown): string {
   <section class="space-y-4">
     <PageHeader
       title="审计日志"
-      description="展示最近 50 条问数链路记录（用户、问句、耗时、状态、反馈、模型版本与标注状态），支持筛选与在线校正沉淀。"
+      description="汇聚最近问数链路审计记录并支持筛选、在线校正与纠错沉淀，为模型评测与问答样例回流提供高质量数据来源。"
     >
       <button
         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm hover:text-blue-700"

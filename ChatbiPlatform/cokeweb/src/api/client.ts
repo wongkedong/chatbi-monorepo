@@ -12,6 +12,9 @@ import type {
   AuthUser,
   BatchCreatePoolsRequest,
   BatchCreatePoolsResponse,
+  BusinessRuleCreate,
+  BusinessRuleRecord,
+  BusinessRuleUpdate,
   DataObjectCreate,
   DataObjectOut,
   DataObjectUpdate,
@@ -73,6 +76,8 @@ import type {
   RagTripletExportParams,
   RagVersionBuildRequest,
   RagVersionOut,
+  SemanticFieldImportActionItem,
+  SemanticFieldImportPreviewResponse,
   SemanticFieldImportResponse,
   EntityCreatePayload,
   EntityUpdatePayload,
@@ -80,6 +85,9 @@ import type {
   EntityBindingCreatePayload,
   EntityBindingUpdatePayload,
   EntityBindingView,
+  FieldGroupCreate,
+  FieldGroupRecord,
+  FieldGroupUpdate,
   EntityRelationCreatePayload,
   EntityRelationUpdatePayload,
   EntityRelationRecord,
@@ -341,7 +349,7 @@ export const api = {
       method: 'DELETE',
     }),
 
-  /* ----------------------------- 元数据：字段池等 ----------------------------- */
+  /* ----------------------------- 元数据：语义字段等 ----------------------------- */
   listPools: () => apiRequest<FieldPoolOut[]>('/api/v1/meta/pools'),
   createPool: (payload: FieldPoolCreate) =>
     apiRequest<FieldPoolOut>('/api/v1/meta/pools', {
@@ -393,10 +401,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  importSemanticFields: (objectId: string) =>
+  previewSemanticImport: (objectId: string) =>
+    apiRequest<SemanticFieldImportPreviewResponse>(
+      `/api/v1/meta/objects/${encodeURIComponent(objectId)}/import-preview`,
+      { method: 'POST' },
+    ),
+  importSemanticFields: (
+    objectId: string,
+    payload?: { items?: SemanticFieldImportActionItem[] } | SemanticFieldImportActionItem[],
+  ) =>
     apiRequest<SemanticFieldImportResponse>(
       `/api/v1/meta/objects/${encodeURIComponent(objectId)}/import-semantic-fields`,
-      { method: 'POST' },
+      payload === undefined
+        ? { method: 'POST' }
+        : { method: 'POST', body: JSON.stringify(payload) },
     ),
 
   listMappings: () => apiRequest<MappingOut[]>('/api/v1/meta/mappings'),
@@ -463,6 +481,57 @@ export const api = {
     apiRequest<DeleteResponse>(`/api/v1/meta/few-shots/${encodeURIComponent(shotId)}`, {
       method: 'DELETE',
     }),
+
+  /* ----------------------------- Phase 10A：字段分组 / 业务口径规则 ----------------------------- */
+  listEntityFieldGroups: (entityId: string) =>
+    apiRequest<FieldGroupRecord[]>(
+      `/api/v1/assets/entities/${encodeURIComponent(entityId)}/groups`,
+    ),
+  createEntityFieldGroup: (entityId: string, payload: FieldGroupCreate) =>
+    apiRequest<FieldGroupRecord>(
+      `/api/v1/assets/entities/${encodeURIComponent(entityId)}/groups`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  updateEntityFieldGroup: (entityId: string, groupId: string, payload: FieldGroupUpdate) =>
+    apiRequest<FieldGroupRecord>(
+      `/api/v1/assets/entities/${encodeURIComponent(entityId)}/groups/${encodeURIComponent(groupId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteEntityFieldGroup: (entityId: string, groupId: string) =>
+    apiRequest<DeleteResponse>(
+      `/api/v1/assets/entities/${encodeURIComponent(entityId)}/groups/${encodeURIComponent(groupId)}`,
+      { method: 'DELETE' },
+    ),
+  listBusinessRules: (params?: {
+    rule_type?: string
+    domain_id?: string
+    entity_id?: string
+    is_active?: boolean
+  }) =>
+    apiRequest<BusinessRuleRecord[]>(
+      withQuery('/api/v1/assets/business-rules', {
+        rule_type: params?.rule_type,
+        domain_id: params?.domain_id,
+        entity_id: params?.entity_id,
+        is_active:
+          params?.is_active === undefined ? undefined : params.is_active ? 'true' : 'false',
+      }),
+    ),
+  createBusinessRule: (payload: BusinessRuleCreate) =>
+    apiRequest<BusinessRuleRecord>('/api/v1/assets/business-rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateBusinessRule: (ruleId: string, payload: BusinessRuleUpdate) =>
+    apiRequest<BusinessRuleRecord>(
+      `/api/v1/assets/business-rules/${encodeURIComponent(ruleId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteBusinessRule: (ruleId: string) =>
+    apiRequest<DeleteResponse>(
+      `/api/v1/assets/business-rules/${encodeURIComponent(ruleId)}`,
+      { method: 'DELETE' },
+    ),
 
   listEntities: () => apiRequest<EntityConfigOut[]>('/api/v1/meta/entities'),
   createEntity: (payload: EntityConfigCreate) =>

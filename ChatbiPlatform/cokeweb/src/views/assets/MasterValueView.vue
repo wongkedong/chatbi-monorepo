@@ -365,7 +365,7 @@ async function batchImportAliases(): Promise<void> {
   <section class="space-y-4">
     <PageHeader
       title="主数据值索引与企业别名"
-      description="管理高基数主数据值 ES 同步源（绑定实体、物理对象、值列与可绑定角色字段池）及企业简称别名库，支持批量粘贴导入与一键同步 ES 实体值索引。"
+      description="管理高基数主数据值 ES 同步源、角色语义字段绑定与企业简称别名库并支持批量导入与一键同步，为实体值精确匹配与多候选消歧提供索引底座。"
     >
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
         同步源 <span class="font-semibold text-slate-900">{{ sources.length }}</span>
@@ -398,7 +398,7 @@ async function batchImportAliases(): Promise<void> {
         <div>
           <div class="text-sm font-semibold text-slate-800">高基数 ES 同步源</div>
           <p class="mt-0.5 text-xs text-slate-500">
-            只读拉取目标列去重值并合并企业别名，写入 ES 实体值索引；角色字段池声明该主体可绑定的语义字段。
+            只读拉取目标列去重值并合并企业别名，写入 ES 实体值索引；角色语义字段声明该主体可绑定的语义字段。
           </p>
         </div>
         <button
@@ -418,7 +418,7 @@ async function batchImportAliases(): Promise<void> {
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">同步源</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">绑定实体 / 物理对象</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">值列</th>
-              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">角色语义字段池</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">角色语义语义字段</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">最近同步</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-right font-medium">操作</th>
             </tr>
@@ -724,7 +724,7 @@ async function batchImportAliases(): Promise<void> {
           <div>
             <div class="mb-1.5 flex items-center justify-between">
               <label class="block text-xs font-medium text-slate-600">
-                可绑定的角色语义字段池（role_pool_ids）
+                可绑定的角色语义语义字段（role_pool_ids）
               </label>
               <span class="text-[11px] text-slate-400">
                 已选 {{ sourceModal.form.role_pool_ids.length }} 个

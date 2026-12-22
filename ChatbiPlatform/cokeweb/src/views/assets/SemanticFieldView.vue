@@ -290,6 +290,9 @@ async function savePool(): Promise<void> {
         column_comment: poolModal.form.column_comment,
         entity_id: poolModal.form.entity_id || null,
         dict_id: poolModal.form.dict_id || null,
+        group_id: null,
+        ai_visible: true,
+        is_join_only: false,
       }
       await api.createPool(payload)
       showToast(`语义字段「${poolName}」已创建`)
@@ -342,10 +345,10 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
   <section class="space-y-4">
     <PageHeader
       title="语义字段与公式"
-      description="承接 Phase 6A 语义字段配置台与衍生公式管理，并新增所属业务实体与标准字典绑定；字段语义、枚举与公式变更后自动热同步 cokeai 召回索引。"
+      description="统一管理语义字段名称、同义词、主/副映射、衍生公式与标准字典绑定，并支持字段可见性与仅关联外键标记，为 AI 召回与确定性 SQL 编译提供干净字段供给。"
     >
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
-        字段池 <span class="font-semibold text-slate-900">{{ pools.length }}</span>
+        语义字段 <span class="font-semibold text-slate-900">{{ pools.length }}</span>
       </span>
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
         公式 <span class="font-semibold text-slate-900">{{ formulaCount }}</span>
@@ -369,7 +372,7 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
     </PageHeader>
 
     <p class="text-xs leading-relaxed text-slate-500">
-      当前已绑定业务实体 {{ entityBoundCount }} 个字段池、绑定标准字典 {{ dictBoundCount }} 个字段池；RLS 与敏感列脱敏策略已统一归口至「治理与安全中心 → 安全与权限策略」。
+      当前已绑定业务实体 {{ entityBoundCount }} 个语义字段、绑定标准字典 {{ dictBoundCount }} 个语义字段；RLS 与敏感列脱敏策略已统一归口至「治理与安全中心 → 安全与权限策略」。
     </p>
 
     <!-- 承接 Phase 6A 语义字段配置台 -->
@@ -379,7 +382,7 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
         <div>
           <div class="text-sm font-semibold text-slate-800">语义字段配置台（按物理对象导入）</div>
           <div class="mt-0.5 text-xs text-slate-500">
-            选择数据对象一键导入 SQL 输出列并维护中文业务名、同义词、字段角色与跨表公共池归属。
+            选择数据对象一键导入 SQL 输出列并维护中文业务名、同义词、字段角色与跨表共享语义字段归属。
           </div>
         </div>
       </div>
@@ -553,7 +556,7 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
       </div>
     </div>
 
-    <!-- 字段池编辑弹窗 -->
+    <!-- 语义字段编辑弹窗 -->
     <div
       v-if="poolModal.open"
       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
@@ -708,7 +711,7 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
                   type="checkbox"
                   class="h-4 w-4 rounded border-slate-300 accent-blue-600"
                 />
-                标记为时间轴字段池
+                标记为时间轴语义字段
               </label>
             </div>
             <div class="sm:col-span-2">
@@ -753,11 +756,11 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
                 class="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 font-mono text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
               ></textarea>
               <div class="mt-1 text-[11px] text-indigo-600">
-                使用 <code class="font-mono">${pool_id}</code> 占位符引用基础字段池，保存时校验依赖存在且无循环依赖。
+                使用 <code class="font-mono">${pool_id}</code> 占位符引用基础语义字段，保存时校验依赖存在且无循环依赖。
               </div>
             </div>
             <div>
-              <div class="mb-1.5 text-xs font-medium text-indigo-800">公式依赖字段池（可勾选）</div>
+              <div class="mb-1.5 text-xs font-medium text-indigo-800">公式依赖语义字段（可勾选）</div>
               <div v-if="depPoolOptions.length" class="grid max-h-36 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
                 <label
                   v-for="dep in depPoolOptions"
@@ -774,7 +777,7 @@ async function deletePool(pool: FieldPoolOut): Promise<void> {
                   <span class="font-mono text-indigo-500">{{ dep.pool_id }}</span>
                 </label>
               </div>
-              <div v-else class="text-[11px] text-indigo-400">暂无可选依赖字段池</div>
+              <div v-else class="text-[11px] text-indigo-400">暂无可选依赖语义字段</div>
             </div>
           </div>
 

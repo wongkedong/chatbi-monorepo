@@ -20,7 +20,7 @@ const poolNames = computed(() =>
 function tagText(pool: Record<string, unknown>): string {
   const kind = String(pool.pool_kind || '').toUpperCase()
   if (kind === 'FORMULA') return '衍生公式池'
-  return '基础字段池'
+  return '基础语义字段'
 }
 </script>
 

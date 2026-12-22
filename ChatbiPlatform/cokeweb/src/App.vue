@@ -4,30 +4,32 @@ import AuditLogView from '@/views/AuditLogView.vue'
 import ChatView from '@/views/ChatView.vue'
 import GovernanceView from '@/views/GovernanceView.vue'
 import LoginView from '@/views/LoginView.vue'
-import MetaAdminView from '@/views/MetaAdminView.vue'
 import ModelOpsView from '@/views/ModelOpsView.vue'
 import RagOpsView from '@/views/RagOpsView.vue'
 import SnapshotView from '@/views/SnapshotView.vue'
 import SubscriptionView from '@/views/SubscriptionView.vue'
+import DatasourceView from '@/views/mapping/DatasourceView.vue'
+import DataObjectView from '@/views/mapping/DataObjectView.vue'
 import MappingOverviewView from '@/views/mapping/MappingOverviewView.vue'
 import SecurityPolicyView from '@/views/governance/SecurityPolicyView.vue'
+import DomainView from '@/views/assets/DomainView.vue'
 import EntityView from '@/views/assets/EntityView.vue'
 import EntityRelationView from '@/views/assets/EntityRelationView.vue'
 import SemanticFieldView from '@/views/assets/SemanticFieldView.vue'
 import DictionaryView from '@/views/assets/DictionaryView.vue'
 import MasterValueView from '@/views/assets/MasterValueView.vue'
+import BusinessRuleView from '@/views/assets/BusinessRuleView.vue'
+import FewShotMemoryView from '@/views/ai/FewShotMemoryView.vue'
 import AppShell from '@/components/AppShell.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import { useUserStore } from '@/stores/user'
 import { useSessionStore } from '@/stores/session'
 import {
-  META_ADMIN_SUBTAB_BY_ROUTE,
   ROUTE_BY_KEY,
   isAdminRoute,
   pathForRoute,
   resolveHashRoute,
   visibleNavGroups,
-  type MetaAdminSubTab,
   type RouteKey,
 } from '@/router'
 
@@ -38,12 +40,6 @@ const authReady = ref(false)
 const snapshotId = ref<string | null>(null)
 
 const visibleGroups = computed(() => visibleNavGroups(userStore.isAdmin))
-
-const metaSubTab = computed<MetaAdminSubTab>(
-  () => META_ADMIN_SUBTAB_BY_ROUTE[activeKey.value] || 'pools',
-)
-
-const isMetaRoute = computed(() => Boolean(META_ADMIN_SUBTAB_BY_ROUTE[activeKey.value]))
 
 const REDIRECT_KEY = 'chatbi:redirect'
 const FOCUS_OBJECT_KEY = 'chatbi:focus-object-id'
@@ -280,6 +276,22 @@ onUnmounted(() => {
           :active="activeKey === 'subscriptions'"
         />
         <template v-if="userStore.isAdmin">
+          <DatasourceView
+            v-show="activeKey === 'mapping-datasources'"
+            :active="activeKey === 'mapping-datasources'"
+          />
+          <DataObjectView
+            v-show="activeKey === 'mapping-objects'"
+            :active="activeKey === 'mapping-objects'"
+          />
+          <MappingOverviewView
+            v-show="activeKey === 'mapping-overview'"
+            :active="activeKey === 'mapping-overview'"
+          />
+          <DomainView
+            v-show="activeKey === 'assets-domains'"
+            :active="activeKey === 'assets-domains'"
+          />
           <EntityView
             v-show="activeKey === 'assets-entities'"
             :active="activeKey === 'assets-entities'"
@@ -300,26 +312,25 @@ onUnmounted(() => {
             v-show="activeKey === 'assets-master-values'"
             :active="activeKey === 'assets-master-values'"
           />
-          <MetaAdminView
-            v-show="isMetaRoute"
-            :active="isMetaRoute"
-            :initial-sub-tab="metaSubTab"
-          />
-          <GovernanceView
-            v-show="activeKey === 'governance-lineage'"
-            :active="activeKey === 'governance-lineage'"
+          <BusinessRuleView
+            v-show="activeKey === 'assets-business-rules'"
+            :active="activeKey === 'assets-business-rules'"
           />
           <SecurityPolicyView
             v-show="activeKey === 'governance-security-policy'"
             :active="activeKey === 'governance-security-policy'"
           />
+          <GovernanceView
+            v-show="activeKey === 'governance-lineage'"
+            :active="activeKey === 'governance-lineage'"
+          />
           <AuditLogView
             v-show="activeKey === 'governance-audit'"
             :active="activeKey === 'governance-audit'"
           />
-          <MappingOverviewView
-            v-show="activeKey === 'mapping-overview'"
-            :active="activeKey === 'mapping-overview'"
+          <FewShotMemoryView
+            v-show="activeKey === 'ai-few-shot-memory'"
+            :active="activeKey === 'ai-few-shot-memory'"
           />
           <ModelOpsView
             v-show="activeKey === 'ai-model-routes'"
@@ -329,7 +340,6 @@ onUnmounted(() => {
             v-show="activeKey === 'ai-rag-indexes'"
             :active="activeKey === 'ai-rag-indexes'"
           />
-
         </template>
       </template>
     </AppShell>

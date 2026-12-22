@@ -100,6 +100,34 @@ export type InspectAndExpandSqlRequest = Schemas['InspectAndExpandSqlRequest']
 export type InspectAndExpandSqlResponse = Schemas['InspectAndExpandSqlResponse']
 export type SemanticColumnMeta = Schemas['SemanticColumnMeta']
 export type SemanticFieldImportResponse = Schemas['SemanticFieldImportResponse']
+export type SemanticFieldImportPreviewResponse = Schemas['SemanticFieldImportPreviewResponse']
+export type SemanticFieldPreviewColumn = Schemas['SemanticFieldPreviewColumn']
+export type BusinessRuleCreate = Schemas['BusinessRuleCreate']
+export type BusinessRuleUpdate = Schemas['BusinessRuleUpdate']
+export type BusinessRuleRecord = Schemas['BusinessRuleOut']
+export type FieldGroupCreate = Schemas['FieldGroupCreate']
+export type FieldGroupUpdate = Schemas['FieldGroupUpdate']
+export type FieldGroupRecord = Schemas['FieldGroupOut']
+
+export interface SemanticFieldImportActionItem {
+  physical_col: string
+  action?: string
+  recommended_action?: string
+  suggested_action?: string
+  pool_id?: string | null
+  target_pool_id?: string | null
+  existing_pool_id?: string | null
+  suggested_pool_id?: string | null
+  pool_name?: string | null
+  comment?: string
+  inferred_type?: string
+  suggested_role?: string
+  ai_visible?: boolean
+  is_join_only?: boolean
+  group_id?: string | null
+  entity_id?: string | null
+  [key: string]: unknown
+}
 
 /* ----------------------------- Phase 3B-1：治理与血缘 ----------------------------- */
 export type AffectedNode = Schemas['AffectedNode']

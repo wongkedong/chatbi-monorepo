@@ -249,7 +249,7 @@ async function saveMaskingPolicy(): Promise<void> {
   <section class="space-y-4">
     <PageHeader
       title="安全与权限策略"
-      description="统一归口数据查询安全前置策略：RLS 行级权限规则在查询前注入过滤条件并 Fail-Closed；敏感列脱敏策略在结果返回前端与 NLG 之前确定性执行。"
+      description="集中归口 RLS 行级权限规则与敏感列脱敏前置策略，在查询前注入行级过滤并在结果返回前端与 NLG 前确定性脱敏，为全站数据安全提供统一防线。"
     >
       <button
         type="button"
@@ -444,7 +444,7 @@ async function saveMaskingPolicy(): Promise<void> {
             </span>
           </div>
           <div class="mt-0.5 text-xs text-slate-500">
-            字段池命中脱敏规则时在结果返回前端与 NLG 之前确定性脱敏；免脱敏角色可查看明文。
+            语义字段命中脱敏规则时在结果返回前端与 NLG 之前确定性脱敏；免脱敏角色可查看明文。
           </div>
         </div>
       </div>
@@ -469,7 +469,7 @@ async function saveMaskingPolicy(): Promise<void> {
                 <div class="font-medium text-slate-800">{{ pool.pool_name }}</div>
                 <div class="mt-0.5 font-mono text-[11px] text-blue-600">{{ pool.pool_id }}</div>
                 <div class="mt-0.5 text-[11px] text-slate-400">
-                  {{ pool.scope_type === 'LOCAL_FIELD' ? '单表语义字段' : '跨表公共字段池' }}
+                  {{ pool.scope_type === 'LOCAL_FIELD' ? '单表语义字段' : '跨表共享语义字段' }}
                 </div>
               </td>
               <td class="whitespace-nowrap px-4 py-3 text-xs text-slate-600">

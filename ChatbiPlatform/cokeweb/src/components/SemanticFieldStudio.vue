@@ -221,7 +221,7 @@ watch(
               <span v-if="objectName" class="text-xs text-slate-500">{{ objectName }}</span>
             </div>
             <p class="mt-1 text-xs leading-relaxed text-slate-400">
-              将 SQL 输出列导入为语义字段：维护中文业务名、同义词、业务口径说明、字段角色、默认聚合与脱敏规则；默认标注为“单表语义字段”，仅在多表共享同一概念时显式关联为跨表公共字段池。
+              将 SQL 输出列导入为语义字段：维护中文业务名、同义词、业务口径说明、字段角色、默认聚合与脱敏规则；默认标注为“单表语义字段”，仅在多表共享同一概念时显式关联为跨表共享语义字段。
             </p>
           </div>
           <button
@@ -235,7 +235,7 @@ watch(
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-5 py-2 text-[11px] text-slate-500">
-          <span>共 {{ rows.length }} 个语义字段 · 跨表公共池 {{ sharedCount }} 个</span>
+          <span>共 {{ rows.length }} 个语义字段 · 跨表共享语义字段 {{ sharedCount }} 个</span>
           <span>物理列名与 SQL 强绑定，只读展示；修改业务语义后逐行保存即可热同步 cokeai。</span>
         </div>
 
@@ -262,7 +262,7 @@ watch(
                   <th class="min-w-[190px] px-3 py-2 text-left font-medium">同义词与口径说明</th>
                   <th class="whitespace-nowrap px-3 py-2 text-left font-medium">字段角色 / 默认聚合</th>
                   <th class="min-w-[140px] px-3 py-2 text-left font-medium">物理与安全</th>
-                  <th class="min-w-[190px] px-3 py-2 text-left font-medium">跨表公共字段池</th>
+                  <th class="min-w-[190px] px-3 py-2 text-left font-medium">跨表共享语义字段</th>
                   <th class="whitespace-nowrap px-3 py-2 text-right font-medium">操作</th>
                 </tr>
               </thead>
@@ -354,7 +354,7 @@ watch(
                       "
                     >
                       <Link2 v-if="row.scope_type === 'SHARED_POOL'" class="h-2.5 w-2.5" />
-                      {{ row.scope_type === 'SHARED_POOL' ? '跨表公共字段池' : '单表语义字段' }}
+                      {{ row.scope_type === 'SHARED_POOL' ? '跨表共享语义字段' : '单表语义字段' }}
                     </span>
                     <label class="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
                       <input
@@ -363,7 +363,7 @@ watch(
                         :checked="row.scope_type === 'SHARED_POOL'"
                         @change="toggleShared(row, ($event.target as HTMLInputElement).checked)"
                       />
-                      关联为跨表公共字段池
+                      关联为跨表共享语义字段
                     </label>
                   </td>
                   <td class="whitespace-nowrap px-3 py-3 text-right">
@@ -393,7 +393,7 @@ watch(
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-[11px] text-slate-400">
-          <span>保存后会刷新血缘与 cokeai 召回快照；跨表公共字段池仅在明确共享同一业务概念时开启。</span>
+          <span>保存后会刷新血缘与 cokeai 召回快照；跨表共享语义字段仅在明确共享同一业务概念时开启。</span>
           <button
             type="button"
             class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-800"

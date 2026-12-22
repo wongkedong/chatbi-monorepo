@@ -714,7 +714,7 @@ onMounted(() => {
             <thead class="sticky top-0 bg-white text-[11px] uppercase tracking-wider text-slate-500">
               <tr>
                 <th class="px-2 py-2">排名</th>
-                <th class="px-2 py-2">字段池</th>
+                <th class="px-2 py-2">语义字段</th>
                 <th class="px-2 py-2">召回分路</th>
                 <th class="px-2 py-2 text-right">RRF 得分</th>
                 <th class="px-2 py-2 text-right">Rerank 得分</th>
@@ -783,7 +783,7 @@ onMounted(() => {
               图补全 {{ graphView.length }} 项
             </span>
           </div>
-          <span class="text-[11px] text-slate-500">自动跳过已熔断对象与字段池</span>
+          <span class="text-[11px] text-slate-500">自动跳过已熔断对象与语义字段</span>
         </div>
 
         <div
@@ -809,7 +809,7 @@ onMounted(() => {
               <span class="text-xs font-semibold text-slate-800">{{ item.title }}</span>
             </div>
             <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
-              <span v-if="item.poolId">字段池：<span class="font-mono">{{ item.poolId }}</span></span>
+              <span v-if="item.poolId">语义字段：<span class="font-mono">{{ item.poolId }}</span></span>
               <span v-if="item.fieldName">物理列：<span class="font-mono">{{ item.fieldName }}</span></span>
               <span v-if="item.objects">对象：<span class="font-mono">{{ item.objects }}</span></span>
             </div>

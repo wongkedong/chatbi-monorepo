@@ -300,7 +300,7 @@ const simulator = reactive({
 const simulatorTypes = [
   { value: 'PHYSICAL_TABLE', label: '物理表' },
   { value: 'DATA_OBJECT', label: '数据对象' },
-  { value: 'FIELD_POOL', label: '字段池（基础/公式）' },
+  { value: 'FIELD_POOL', label: '语义字段（基础/公式）' },
 ]
 const simulatorLoading = ref(false)
 const simulatorError = ref('')
@@ -565,7 +565,7 @@ watch(subTab, (tab) => {
   <div class="space-y-4">
     <PageHeader
       title="血缘与巡检治理中心"
-      description="三方言只读巡检健康看板、sqlglot 五级全链路血缘影响图谱与 IM 防风暴治理告警通道（仅 ADMIN 可见）。"
+      description="提供三方言只读健康巡检、五级全链路血缘影响图谱与治理告警通道，为元数据变更影响评估与故障定位提供可视化治理底座。"
     >
       <div class="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
         <button
@@ -764,7 +764,7 @@ watch(subTab, (tab) => {
           <div>
             <div class="text-sm font-semibold text-slate-800">五级全链路血缘影响图谱</div>
             <div class="mt-1 text-xs leading-relaxed text-slate-500">
-              物理表 → 数据对象 → 基础字段池 → 衍生公式池 → 订阅/收藏；基于 Vue Flow 交互画布，支持缩放拖拽、层次/自由布局切换、节点搜索居中、Focus 聚焦高亮与右下角缩略图；模拟器触发后直接在网图上高亮爆炸半径路径。
+              物理表 → 数据对象 → 基础语义字段 → 衍生公式池 → 订阅/收藏；基于 Vue Flow 交互画布，支持缩放拖拽、层次/自由布局切换、节点搜索居中、Focus 聚焦高亮与右下角缩略图；模拟器触发后直接在网图上高亮爆炸半径路径。
             </div>
           </div>
           <button
@@ -836,7 +836,7 @@ watch(subTab, (tab) => {
                 数据对象 {{ (simulatorResult.affected_objects || []).length }}
               </span>
               <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                基础字段池 {{ (simulatorResult.affected_field_pools || []).length }}
+                基础语义字段 {{ (simulatorResult.affected_field_pools || []).length }}
               </span>
               <span class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-violet-700">
                 衍生公式池 {{ (simulatorResult.affected_formula_pools || []).length }}

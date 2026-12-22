@@ -1,37 +1,31 @@
 /**
- * Phase 7A 前端导航与 Hash 路由注册表（5 大一级分组）
+ * Phase 10A 前端导航与 Hash 路由注册表（5 大一级分组 × 独立权责子菜单）
  *
  * 说明：当前工程采用轻量 Hash 路由（无 vue-router 依赖），本模块作为唯一路由事实来源：
- * - 定义 5 大一级分组与下属功能目录（RBAC 隔离由 adminOnly 驱动）；
- * - 提供旧路由（如 #/meta、#/meta/rls、#/governance）到新规范路由的自动重定向；
+ * - 定义 5 大一级分组与 18 个权责单一功能入口（RBAC 隔离由 adminOnly 驱动）；
+ * - 提供旧路由（如 #/meta、#/meta/objects、#/meta/few-shots）到新规范路由的自动重定向；
  * - 供 App.vue、AppShell.vue 与 CommandPalette.vue 统一消费。
  */
 
 export type RouteKey =
   | 'chat'
   | 'subscriptions'
+  | 'mapping-datasources'
+  | 'mapping-objects'
+  | 'mapping-overview'
+  | 'assets-domains'
   | 'assets-entities'
   | 'assets-entity-relations'
   | 'assets-semantic-fields'
   | 'assets-dictionaries'
   | 'assets-master-values'
-  | 'mapping-datasources'
-  | 'mapping-objects'
-  | 'mapping-overview'
-  | 'governance-lineage'
+  | 'assets-business-rules'
   | 'governance-security-policy'
+  | 'governance-lineage'
   | 'governance-audit'
+  | 'ai-few-shot-memory'
   | 'ai-model-routes'
   | 'ai-rag-indexes'
-
-export type MetaAdminSubTab =
-  | 'pools'
-  | 'objects'
-  | 'topology'
-  | 'domains'
-  | 'few_shots'
-  | 'entities'
-  | 'datasources'
 
 export interface RouteItem {
   key: RouteKey
@@ -78,33 +72,74 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: 'mapping',
+    label: '数据映射管理',
+    icon: 'Database',
+    description: '纯物理库表层：数据源、数据对象与物理映射反查总览',
+    adminOnly: true,
+    items: [
+      {
+        key: 'mapping-datasources',
+        label: '数据源管理',
+        path: '/mapping/datasources',
+        description: 'PostgreSQL / MySQL / ClickHouse 数据源连接与只读探针',
+        keywords: ['datasource', '数据源', '连接', 'mysql', 'clickhouse'],
+        adminOnly: true,
+      },
+      {
+        key: 'mapping-objects',
+        label: '数据对象管理',
+        path: '/mapping/objects',
+        description: '物理表浏览、逻辑 SQL 编辑、物理列提取与数据预览',
+        keywords: ['object', '对象', '表', 'sql', '物理列', '预览'],
+        adminOnly: true,
+      },
+      {
+        key: 'mapping-overview',
+        label: '物理映射总览',
+        path: '/mapping/overview',
+        description: '按库/表反查实体挂载、语义字段覆盖、字典与孤立表预警',
+        keywords: ['overview', '映射', '总览', '反查', '孤立表', 'orphan'],
+        adminOnly: true,
+      },
+    ],
+  },
+  {
     id: 'assets',
     label: '数据资产管理',
     icon: 'Boxes',
-    description: '纯业务语义层：业务实体、实体关系、语义字段、标准字典与主数据值',
+    description: '纯业务语义层：业务域、业务实体、关系网图、语义字段、字典、主数据与业务规则',
     adminOnly: true,
     items: [
+      {
+        key: 'assets-domains',
+        label: '业务域管理',
+        path: '/assets/domains',
+        description: '业务域定义、提示词提示与专题配置入口',
+        keywords: ['domain', '业务域', '域', '专题', 'prompt'],
+        adminOnly: true,
+      },
       {
         key: 'assets-entities',
         label: '业务实体管理',
         path: '/assets/entities',
-        description: '1:N 业务实体本体与按数据源分桶的物理对象挂载',
-        keywords: ['entity', '实体', '本体', '挂载', 'ANCHOR'],
+        description: '业务实体本体、字段分组与按数据源分桶的物理对象挂载',
+        keywords: ['entity', '实体', '本体', '字段分组', 'ANCHOR'],
         adminOnly: true,
       },
       {
         key: 'assets-entity-relations',
         label: '实体关系网图',
         path: '/assets/entity-relations',
-        description: '实体关系白名单、角色触发词与多角色平行连线',
-        keywords: ['relation', '关系', '网图', '触发词', 'join'],
+        description: '全站唯一关系配置入口：实体关系白名单、角色触发词与单轨派生同步',
+        keywords: ['relation', '关系', '网图', '触发词', 'join', '派生'],
         adminOnly: true,
       },
       {
         key: 'assets-semantic-fields',
         label: '语义字段与公式',
         path: '/assets/semantic-fields',
-        description: '语义字段、同义词、衍生公式与标准字典绑定',
+        description: '语义字段、同义词、主/副映射、衍生公式与标准字典绑定',
         keywords: ['pool', 'semantic', '字段', '公式', '口径'],
         adminOnly: true,
       },
@@ -120,41 +155,16 @@ export const NAV_GROUPS: NavGroup[] = [
         key: 'assets-master-values',
         label: '主数据值索引',
         path: '/assets/master-values',
-        description: 'ES 同步源、角色字段绑定与企业简称别名库',
+        description: 'ES 同步源、角色语义字段绑定与企业简称别名库',
         keywords: ['master', 'alias', '主数据', '别名', 'ES'],
         adminOnly: true,
       },
-    ],
-  },
-  {
-    id: 'mapping',
-    label: '数据映射管理',
-    icon: 'Database',
-    description: '物理库表层：数据源、数据对象与物理映射反查总览',
-    adminOnly: true,
-    items: [
       {
-        key: 'mapping-datasources',
-        label: '数据源管理',
-        path: '/mapping/datasources',
-        description: 'PostgreSQL / MySQL / ClickHouse 数据源连接配置',
-        keywords: ['datasource', '数据源', '连接', 'mysql', 'clickhouse'],
-        adminOnly: true,
-      },
-      {
-        key: 'mapping-objects',
-        label: '数据对象管理',
-        path: '/mapping/objects',
-        description: '物理数据对象 SQL 模板、粒度与字段映射',
-        keywords: ['object', '对象', '表', 'mapping', '映射'],
-        adminOnly: true,
-      },
-      {
-        key: 'mapping-overview',
-        label: '物理映射总览',
-        path: '/mapping/overview',
-        description: '按库/表反查实体绑定、语义字段、字典与孤立表预警',
-        keywords: ['overview', '映射', '总览', '反查', '孤立表', 'orphan'],
+        key: 'assets-business-rules',
+        label: '业务口径与规则',
+        path: '/assets/business-rules',
+        description: '命名筛选、实体默认防坑条件与业务术语时间口径',
+        keywords: ['rule', 'business', '业务口径', '规则', '命名筛选', 'YTD'],
         adminOnly: true,
       },
     ],
@@ -163,23 +173,23 @@ export const NAV_GROUPS: NavGroup[] = [
     id: 'governance',
     label: '治理与安全中心',
     icon: 'ShieldCheck',
-    description: '血缘巡检、RLS 行级权限与敏感列脱敏策略、审计标注',
+    description: 'RLS 行级权限、敏感列脱敏策略、血缘巡检与审计标注',
     adminOnly: true,
     items: [
-      {
-        key: 'governance-lineage',
-        label: '血缘与自动巡检',
-        path: '/governance/lineage',
-        description: '五级全链路血缘图谱与三方言健康巡检',
-        keywords: ['lineage', 'inspection', '血缘', '巡检', '治理'],
-        adminOnly: true,
-      },
       {
         key: 'governance-security-policy',
         label: '安全与权限策略',
         path: '/governance/security-policy',
         description: 'RLS 行级权限规则与敏感列脱敏前置策略统一归口',
         keywords: ['rls', 'masking', '脱敏', '安全', '权限', '策略'],
+        adminOnly: true,
+      },
+      {
+        key: 'governance-lineage',
+        label: '血缘与自动巡检',
+        path: '/governance/lineage',
+        description: '五级全链路血缘图谱与三方言健康巡检',
+        keywords: ['lineage', 'inspection', '血缘', '巡检', '治理'],
         adminOnly: true,
       },
       {
@@ -196,9 +206,17 @@ export const NAV_GROUPS: NavGroup[] = [
     id: 'ai',
     label: 'AI 与召回中心',
     icon: 'Sparkles',
-    description: '模型路由评测与 RAG 向量索引版本治理',
+    description: '问答样例与记忆库、模型路由评测与 RAG 向量索引版本治理',
     adminOnly: true,
     items: [
+      {
+        key: 'ai-few-shot-memory',
+        label: '问答样例与记忆库',
+        path: '/ai/few-shot-memory',
+        description: '精选 Few-Shot 样例与自动回流待审记忆审核转正',
+        keywords: ['few-shot', 'memory', '样例', '记忆', 'PENDING', '审核'],
+        adminOnly: true,
+      },
       {
         key: 'ai-model-routes',
         label: '模型路由与评测',
@@ -246,7 +264,7 @@ export const GROUP_BY_ROUTE_KEY: Record<RouteKey, NavGroup> = ALL_ROUTES.reduce(
   {} as Record<RouteKey, NavGroup>,
 )
 
-/** 旧版 Hash 路由到 Phase 7A 规范路由的自动重定向表 */
+/** 旧版 Hash 路由到 Phase 10A 规范路由的自动重定向表 */
 export const LEGACY_REDIRECTS: Record<string, string> = {
   '/': '/chat',
   '/meta': '/mapping/objects',
@@ -255,10 +273,12 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   '/meta/semantic': '/assets/semantic-fields',
   '/meta/objects': '/mapping/objects',
   '/meta/datasources': '/mapping/datasources',
-  '/meta/topology': '/mapping/overview',
+  '/meta/topology': '/assets/entity-relations',
   '/meta/entities': '/assets/entities',
-  '/meta/domains': '/mapping/objects',
-  '/meta/few-shots': '/assets/semantic-fields',
+  '/meta/domains': '/assets/domains',
+  '/meta/few-shots': '/ai/few-shot-memory',
+  '/meta/few_shots': '/ai/few-shot-memory',
+  '/meta/business-rules': '/assets/business-rules',
   '/meta/rls': '/governance/security-policy',
   '/meta/masking': '/governance/security-policy',
   '/meta/security': '/governance/security-policy',
@@ -282,14 +302,15 @@ export const LEGACY_REDIRECTS: Record<string, string> = {
   '/semantic-fields': '/assets/semantic-fields',
   '/dictionaries': '/assets/dictionaries',
   '/master-values': '/assets/master-values',
+  '/domains': '/assets/domains',
+  '/business-rules': '/assets/business-rules',
   '/datasources': '/mapping/datasources',
   '/objects': '/mapping/objects',
-}
-
-/** MetaAdminView 承接的旧版子页路由（Phase 7A 五大视图落地前的兼容映射） */
-export const META_ADMIN_SUBTAB_BY_ROUTE: Partial<Record<RouteKey, MetaAdminSubTab>> = {
-  'mapping-datasources': 'datasources',
-  'mapping-objects': 'objects',
+  '/few-shots': '/ai/few-shot-memory',
+  '/few_shots': '/ai/few-shot-memory',
+  '/memories': '/ai/few-shot-memory',
+  '/ai/memories': '/ai/few-shot-memory',
+  '/ai/few-shots': '/ai/few-shot-memory',
 }
 
 export interface ResolvedRoute {

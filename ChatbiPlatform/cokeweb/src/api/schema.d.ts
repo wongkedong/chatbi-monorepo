@@ -130,7 +130,7 @@ export interface paths {
         };
         /**
          * Suggest Terms
-         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式字段池。
+         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式语义字段。
          */
         get: operations["suggest_terms_api_v1_query_suggest_terms_get"];
         put?: never;
@@ -444,6 +444,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meta/objects/{object_id}/import-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Semantic Import
+         * @description 扫描物理对象全部列并返回智能推荐动作（BIND_SECONDARY / MARK_JOIN_ONLY / CREATE_NEW）。
+         */
+        post: operations["preview_semantic_import_api_v1_meta_objects__object_id__import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta/objects/{object_id}/import-semantic-fields": {
         parameters: {
             query?: never;
@@ -455,7 +475,10 @@ export interface paths {
         put?: never;
         /**
          * Import Semantic Fields
-         * @description 将数据对象显式 SQL 的输出列一键导入/同步为 LOCAL_FIELD 语义字段与主映射。
+         * @description 将数据对象显式 SQL 的输出列一键导入/同步为 LOCAL_FIELD 语义字段与映射。
+         *
+         *     支持可选请求体按前端确认动作（BIND_SECONDARY / MARK_JOIN_ONLY / CREATE_NEW）一次性落地，
+         *     并可在语义字段上切换 ai_visible 与 is_join_only；不传请求体时保持旧版全量创建行为。
          */
         post: operations["import_semantic_fields_api_v1_meta_objects__object_id__import_semantic_fields_post"];
         delete?: never;
@@ -817,7 +840,7 @@ export interface paths {
         };
         /**
          * Get Pools Snapshot
-         * @description 返回所有 ACTIVE 字段池精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
+         * @description 返回所有 ACTIVE 语义字段精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
          */
         get: operations["get_pools_snapshot_internal_v1_meta_pools_snapshot_get"];
         put?: never;
@@ -1147,7 +1170,7 @@ export interface paths {
         put?: never;
         /**
          * Assess Lineage Impact
-         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 字段池起点。
+         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 语义字段起点。
          */
         post: operations["assess_lineage_impact_api_v1_governance_lineage_impact_post"];
         delete?: never;
@@ -1518,6 +1541,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/modelops/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory
+         * @description 查询单条脱敏候选记忆详情。
+         */
+        get: operations["get_memory_api_v1_modelops_memories__memory_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/modelops/memories/{memory_id}/approve": {
         parameters: {
             query?: never;
@@ -1553,6 +1596,42 @@ export interface paths {
          */
         post: operations["reject_memory_api_v1_modelops_memories__memory_id__reject_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modelops/few-shots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Few Shots */
+        get: operations["list_few_shots_api_v1_modelops_few_shots_get"];
+        put?: never;
+        /** Create Few Shot */
+        post: operations["create_few_shot_api_v1_modelops_few_shots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modelops/few-shots/{shot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Few Shot */
+        put: operations["update_few_shot_api_v1_modelops_few_shots__shot_id__put"];
+        post?: never;
+        /** Delete Few Shot */
+        delete: operations["delete_few_shot_api_v1_modelops_few_shots__shot_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1795,6 +1874,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assets/entities/{entity_id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Field Groups */
+        get: operations["list_field_groups_api_v1_assets_entities__entity_id__groups_get"];
+        /** Update Field Group By Payload */
+        put: operations["update_field_group_by_payload_api_v1_assets_entities__entity_id__groups_put"];
+        /** Create Field Group */
+        post: operations["create_field_group_api_v1_assets_entities__entity_id__groups_post"];
+        /** Delete Field Group By Query */
+        delete: operations["delete_field_group_by_query_api_v1_assets_entities__entity_id__groups_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/entities/{entity_id}/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Field Group */
+        put: operations["update_field_group_api_v1_assets_entities__entity_id__groups__group_id__put"];
+        post?: never;
+        /** Delete Field Group */
+        delete: operations["delete_field_group_api_v1_assets_entities__entity_id__groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assets/entities/{entity_id}/bindings": {
         parameters: {
             query?: never;
@@ -1868,6 +1985,44 @@ export interface paths {
         head?: never;
         /** Update Entity Relation */
         patch: operations["update_entity_relation_api_v1_assets_entity_relations__relation_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/assets/business-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Business Rules */
+        get: operations["list_business_rules_api_v1_assets_business_rules_get"];
+        put?: never;
+        /** Create Business Rule */
+        post: operations["create_business_rule_api_v1_assets_business_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/business-rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Business Rule */
+        get: operations["get_business_rule_api_v1_assets_business_rules__rule_id__get"];
+        /** Update Business Rule */
+        put: operations["update_business_rule_api_v1_assets_business_rules__rule_id__put"];
+        post?: never;
+        /** Delete Business Rule */
+        delete: operations["delete_business_rule_api_v1_assets_business_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Business Rule */
+        patch: operations["update_business_rule_api_v1_assets_business_rules__rule_id__patch"];
         trace?: never;
     };
     "/api/v1/assets/dictionaries": {
@@ -2921,6 +3076,85 @@ export interface components {
              */
             status: string;
         };
+        /** BusinessRuleCreate */
+        BusinessRuleCreate: {
+            /** Rule Id */
+            rule_id?: string | null;
+            /** Rule Name */
+            rule_name: string;
+            /** Rule Type */
+            rule_type: string;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Trigger Keywords */
+            trigger_keywords?: string[];
+            /** Filter Expr Json */
+            filter_expr_json?: unknown;
+            /**
+             * Rule Prompt Text
+             * @default
+             */
+            rule_prompt_text: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+        };
+        /** BusinessRuleOut */
+        BusinessRuleOut: {
+            /** Rule Id */
+            rule_id: string;
+            /** Rule Name */
+            rule_name: string;
+            /** Rule Type */
+            rule_type: string;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Trigger Keywords */
+            trigger_keywords?: string[];
+            /** Filter Expr Json */
+            filter_expr_json?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Rule Prompt Text
+             * @default
+             */
+            rule_prompt_text: string;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** BusinessRuleUpdate */
+        BusinessRuleUpdate: {
+            /** Rule Name */
+            rule_name?: string | null;
+            /** Rule Type */
+            rule_type?: string | null;
+            /** Domain Id */
+            domain_id?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Trigger Keywords */
+            trigger_keywords?: string[] | null;
+            /** Filter Expr Json */
+            filter_expr_json?: unknown | null;
+            /** Rule Prompt Text */
+            rule_prompt_text?: string | null;
+            /** Is Active */
+            is_active?: boolean | null;
+        };
         /** DataObjectCreate */
         DataObjectCreate: {
             /** Obj Id */
@@ -3723,6 +3957,10 @@ export interface components {
             }[];
             /** Join Keys Json */
             join_keys_json?: unknown[] | string | null;
+            /** Physical Override Json */
+            physical_override_json?: {
+                [key: string]: unknown;
+            };
             /**
              * Time Align Mode
              * @default NONE
@@ -3757,6 +3995,10 @@ export interface components {
             join_keys?: {
                 [key: string]: string;
             }[];
+            /** Physical Override Json */
+            physical_override_json?: {
+                [key: string]: unknown;
+            };
             /**
              * Time Align Mode
              * @default NONE
@@ -3792,6 +4034,10 @@ export interface components {
             }[] | null;
             /** Join Keys Json */
             join_keys_json?: unknown[] | string | null;
+            /** Physical Override Json */
+            physical_override_json?: {
+                [key: string]: unknown;
+            } | null;
             /** Time Align Mode */
             time_align_mode?: string | null;
             /** Is Active */
@@ -4321,6 +4567,61 @@ export interface components {
             /** Status */
             status?: string | null;
         };
+        /** FieldGroupCreate */
+        FieldGroupCreate: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Group Name */
+            group_name: string;
+            /** Trigger Keywords */
+            trigger_keywords?: string[];
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
+        /** FieldGroupOut */
+        FieldGroupOut: {
+            /** Group Id */
+            group_id: string;
+            /** Entity Id */
+            entity_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Trigger Keywords */
+            trigger_keywords?: string[];
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** FieldGroupUpdate */
+        FieldGroupUpdate: {
+            /** Group Name */
+            group_name?: string | null;
+            /** Trigger Keywords */
+            trigger_keywords?: string[] | null;
+            /** Sort Order */
+            sort_order?: number | null;
+            /** Description */
+            description?: string | null;
+        };
         /** FieldPoolCreate */
         FieldPoolCreate: {
             /** Pool Id */
@@ -4404,6 +4705,18 @@ export interface components {
             entity_id?: string | null;
             /** Dict Id */
             dict_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Ai Visible
+             * @default true
+             */
+            ai_visible: boolean;
+            /**
+             * Is Join Only
+             * @default false
+             */
+            is_join_only: boolean;
         };
         /** FieldPoolOut */
         FieldPoolOut: {
@@ -4488,6 +4801,18 @@ export interface components {
             entity_id?: string | null;
             /** Dict Id */
             dict_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Ai Visible
+             * @default true
+             */
+            ai_visible: boolean;
+            /**
+             * Is Join Only
+             * @default false
+             */
+            is_join_only: boolean;
             /** Created At */
             created_at?: string | null;
             /** Updated At */
@@ -4541,6 +4866,12 @@ export interface components {
             entity_id?: string | null;
             /** Dict Id */
             dict_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Ai Visible */
+            ai_visible?: boolean | null;
+            /** Is Join Only */
+            is_join_only?: boolean | null;
         };
         /** GoldenCaseCreate */
         GoldenCaseCreate: {
@@ -4990,7 +5321,7 @@ export interface components {
         };
         /**
          * LineageNode
-         * @description 血缘图谱节点（物理表 / 数据对象 / 字段池 / 衍生公式池 / 订阅 / 收藏）。
+         * @description 血缘图谱节点（物理表 / 数据对象 / 语义字段 / 衍生公式池 / 订阅 / 收藏）。
          */
         LineageNode: {
             /** Node Id */
@@ -5953,6 +6284,39 @@ export interface components {
              * @default created
              */
             status: string;
+            /** Action */
+            action?: string | null;
+            /** Recommended Action */
+            recommended_action?: string | null;
+            /** Target Pool Id */
+            target_pool_id?: string | null;
+            /** Ai Visible */
+            ai_visible?: boolean | null;
+            /** Is Join Only */
+            is_join_only?: boolean | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+        };
+        /** SemanticFieldImportPreviewResponse */
+        SemanticFieldImportPreviewResponse: {
+            /** Object Id */
+            object_id: string;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Entity Ids */
+            entity_ids?: string[];
+            /** Entities */
+            entities?: {
+                [key: string]: unknown;
+            }[];
+            /** Columns */
+            columns?: components["schemas"]["SemanticFieldPreviewColumn"][];
+            /** Summary */
+            summary?: {
+                [key: string]: number;
+            };
         };
         /** SemanticFieldImportResponse */
         SemanticFieldImportResponse: {
@@ -5983,8 +6347,104 @@ export interface components {
              * @default 0
              */
             synced_mappings: number;
+            /**
+             * Bound Secondary Count
+             * @default 0
+             */
+            bound_secondary_count: number;
+            /**
+             * Join Only Count
+             * @default 0
+             */
+            join_only_count: number;
             /** Columns */
             columns?: components["schemas"]["SemanticFieldImportColumn"][];
+        };
+        /** SemanticFieldPreviewColumn */
+        SemanticFieldPreviewColumn: {
+            /** Physical Col */
+            physical_col: string;
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /**
+             * Inferred Type
+             * @default OTHER
+             */
+            inferred_type: string;
+            /**
+             * Suggested Role
+             * @default DIMENSION
+             */
+            suggested_role: string;
+            /**
+             * Action
+             * @default CREATE_NEW
+             */
+            action: string;
+            /**
+             * Recommended Action
+             * @default CREATE_NEW
+             */
+            recommended_action: string;
+            /**
+             * Suggested Action
+             * @default CREATE_NEW
+             */
+            suggested_action: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Pool Id */
+            pool_id?: string | null;
+            /** Pool Name */
+            pool_name?: string | null;
+            /** Target Pool Id */
+            target_pool_id?: string | null;
+            /** Target Pool Name */
+            target_pool_name?: string | null;
+            /** Recommended Pool Id */
+            recommended_pool_id?: string | null;
+            /** Existing Pool Id */
+            existing_pool_id?: string | null;
+            /** Suggested Pool Id */
+            suggested_pool_id?: string | null;
+            /** Suggested Pool Name */
+            suggested_pool_name?: string | null;
+            /**
+             * Existing Mapping
+             * @default false
+             */
+            existing_mapping: boolean;
+            /**
+             * Is Primary
+             * @default false
+             */
+            is_primary: boolean;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Entity Ids */
+            entity_ids?: string[];
+            /** Entity Name */
+            entity_name?: string | null;
+            /** Binding Role */
+            binding_role?: string | null;
+            /**
+             * Ai Visible
+             * @default true
+             */
+            ai_visible: boolean;
+            /**
+             * Is Join Only
+             * @default false
+             */
+            is_join_only: boolean;
+            /** Group Id */
+            group_id?: string | null;
         };
         /**
          * SessionBatchRequest
@@ -7140,7 +7600,7 @@ export interface operations {
             };
         };
     };
-    import_semantic_fields_api_v1_meta_objects__object_id__import_semantic_fields_post: {
+    preview_semantic_import_api_v1_meta_objects__object_id__import_preview_post: {
         parameters: {
             query?: never;
             header?: {
@@ -7152,6 +7612,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticFieldImportPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_semantic_fields_api_v1_meta_objects__object_id__import_semantic_fields_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": unknown;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -10261,6 +10758,41 @@ export interface operations {
             };
         };
     };
+    get_memory_api_v1_modelops_memories__memory_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     approve_memory_api_v1_modelops_memories__memory_id__approve_post: {
         parameters: {
             query?: never;
@@ -10318,6 +10850,144 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_few_shots_api_v1_modelops_few_shots_get: {
+        parameters: {
+            query?: {
+                domain_id?: string | null;
+            };
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FewShotOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_few_shot_api_v1_modelops_few_shots_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FewShotCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FewShotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_few_shot_api_v1_modelops_few_shots__shot_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FewShotUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FewShotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_few_shot_api_v1_modelops_few_shots__shot_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                shot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -10841,6 +11511,224 @@ export interface operations {
             };
         };
     };
+    list_field_groups_api_v1_assets_entities__entity_id__groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldGroupOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_field_group_by_payload_api_v1_assets_entities__entity_id__groups_put: {
+        parameters: {
+            query?: {
+                group_id?: string | null;
+            };
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_field_group_api_v1_assets_entities__entity_id__groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldGroupCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_field_group_by_query_api_v1_assets_entities__entity_id__groups_delete: {
+        parameters: {
+            query: {
+                group_id: string;
+            };
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_field_group_api_v1_assets_entities__entity_id__groups__group_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldGroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_field_group_api_v1_assets_entities__entity_id__groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_entity_bindings_api_v1_assets_entities__entity_id__bindings_get: {
         parameters: {
             query?: never;
@@ -11214,6 +12102,217 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntityRelationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_business_rules_api_v1_assets_business_rules_get: {
+        parameters: {
+            query?: {
+                rule_type?: string | null;
+                domain_id?: string | null;
+                entity_id?: string | null;
+                is_active?: boolean | null;
+            };
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRuleOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_business_rule_api_v1_assets_business_rules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_business_rule_api_v1_assets_business_rules__rule_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_business_rule_api_v1_assets_business_rules__rule_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_business_rule_api_v1_assets_business_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_business_rule_api_v1_assets_business_rules__rule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                Authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessRuleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessRuleOut"];
                 };
             };
             /** @description Validation Error */

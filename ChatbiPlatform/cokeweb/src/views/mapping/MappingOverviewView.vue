@@ -139,7 +139,7 @@ watch(
   <section class="space-y-4">
     <PageHeader
       title="物理映射总览"
-      description="按数据源 → 物理数据对象维度反查业务实体挂载、语义字段覆盖、标准字典关联与健康态，并自动识别未绑定实体的孤立物理对象。"
+      description="按数据源与物理对象反查业务实体挂载、语义字段覆盖与标准字典关联并识别孤立对象，为映射治理与建模完整性巡检提供总览视图。"
     >
       <button
         type="button"

@@ -209,7 +209,7 @@ watch(
   <section class="space-y-4">
     <PageHeader
       title="业务实体管理"
-      description="纯业务语义层的实体本体：同一实体在同一物理数据源下仅允许 1 张 ANCHOR 主表，其余挂载为 SNAPSHOT 快照或 WIDE_COPY 宽表副本，并按数据源严格分桶隔离。"
+      description="以业务本体管理实体新建、编辑、字段分组与按数据源分桶的物理对象挂载，为语义字段归属、关系网图与问数路由提供统一实体底座。"
     >
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
         实体 <span class="font-semibold text-slate-900">{{ entities.length }}</span>

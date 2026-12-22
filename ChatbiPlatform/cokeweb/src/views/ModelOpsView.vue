@@ -867,7 +867,7 @@ function evalItemsOf(evalId: string): EvalItemOut[] {
   <section class="space-y-4">
     <PageHeader
       title="标注与模型提效中心 · ModelOps"
-      description="管理员专属：黄金标注集 CRUD 与脱敏 JSONL 导出、离线回归评测对比、多版本/LoRA 灰度路由与线上 AB 指标监控。"
+      description="管理黄金标注集、脱敏语料导出、离线回归评测与多模型灰度路由及 AB 指标，为模型迭代与路由策略提供可度量的运营底座。"
     >
       <div class="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
         <button

@@ -318,7 +318,7 @@ watch(
   <section class="space-y-4">
     <PageHeader
       title="实体关系网图"
-      description="以业务实体为节点编排实体关系白名单：支持同对实体多角色平行连线、角色触发词与逻辑关联键配对；关系变更后自动刷新血缘并热同步 cokeai 快照。"
+      description="作为全站唯一关系配置入口编排实体关系白名单、角色触发词与逻辑关联键，保存后自动向同库派生同步物理对象关系，为跨表 JOIN 寻路提供一致拓扑。"
     >
       <button
         type="button"

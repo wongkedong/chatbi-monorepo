@@ -1156,7 +1156,7 @@ onUnmounted(() => {
   <section class="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
     <PageHeader
       title="智能问数"
-      description="用自然语言描述取数需求，平台自动完成字段召回、受控 DSL 解析、确定性选表编译、RLS 权限注入与白盒口径解读。"
+      description="以自然语言完成字段召回、受控 DSL 解析与确定性 SQL 编译，并注入 RLS 权限与白盒口径解读，为业务用户提供可信即席取数入口。"
     />
     <div class="flex min-h-0 flex-1 gap-4 overflow-hidden">
       <aside class="hidden w-60 shrink-0 lg:flex">
@@ -1733,7 +1733,7 @@ onUnmounted(() => {
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
               </svg>
               <div class="text-sm text-slate-600">
-                {{ msg.stageMessage || '正在召回字段池、解析受控 JSON DSL 并编译确定性 SQL…' }}
+                {{ msg.stageMessage || '正在召回语义字段、解析受控 JSON DSL 并编译确定性 SQL…' }}
               </div>
             </div>
 

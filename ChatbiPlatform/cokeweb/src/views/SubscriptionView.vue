@@ -318,7 +318,7 @@ watch(
   <section class="space-y-5">
     <PageHeader
       title="收藏与定时推数订阅"
-      description="管理常用问数收藏与定时推数订阅，订阅后台任务将严格复用归属用户的 RLS 与敏感列脱敏策略。"
+      description="统一管理常用问数收藏与定时推数订阅，后台任务严格复用归属用户的 RLS 与敏感列脱敏策略，为高频分析提供持续推送与结果回查。"
     >
       <button
         class="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"

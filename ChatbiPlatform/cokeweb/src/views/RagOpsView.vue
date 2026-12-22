@@ -452,7 +452,7 @@ onUnmounted(() => {
   <section class="space-y-4">
     <PageHeader
       title="RAG 索引与召回评测中心"
-      description="管理员专属：ES 8.x 多版本向量索引与 Alias 留优切换、三路混合召回离线评测对比、对比学习三元组导出与在线召回调试沙盒。"
+      description="管理 ES 8.x 多版本向量索引与别名留优切换、三路混合召回离线评测及三元组导出并提供在线召回调试沙盒，为 RAG 召回质量优化提供版本底座。"
     >
       <div class="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
         <button
@@ -715,8 +715,8 @@ onUnmounted(() => {
                   <thead class="text-[11px] uppercase tracking-wider text-slate-500">
                     <tr>
                       <th class="px-2 py-1.5">问句</th>
-                      <th class="px-2 py-1.5">标准答案字段池</th>
-                      <th class="px-2 py-1.5">召回字段池</th>
+                      <th class="px-2 py-1.5">标准答案语义字段</th>
+                      <th class="px-2 py-1.5">召回语义字段</th>
                       <th class="px-2 py-1.5">Hit@5</th>
                       <th class="px-2 py-1.5">Hit@10</th>
                       <th class="px-2 py-1.5">RR</th>
