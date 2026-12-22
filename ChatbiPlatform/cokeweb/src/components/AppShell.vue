@@ -46,7 +46,6 @@ const layout = useLayoutStore()
 const userStore = useUserStore()
 const drawerOpen = ref(false)
 const paletteOpen = ref(false)
-const collapsedGroups = ref<Record<string, boolean>>({})
 
 const navModes: Array<{ mode: NavMode; label: string; icon: Component }> = [
   { mode: 'left', label: '左侧常驻菜单', icon: PanelLeft },
@@ -96,6 +95,13 @@ const activeGroupId = computed<string>(() => {
   return GROUP_BY_ROUTE_KEY[routeKey]?.id || ''
 })
 
+// 默认收纳：仅展开当前路由所属分组，其余分组折叠
+const collapsedGroups = ref<Record<string, boolean>>(
+  Object.fromEntries(
+    props.groups.map((group) => [group.id, group.id !== activeGroupId.value]),
+  ),
+)
+
 const activeRouteLabel = computed<string>(() => {
   for (const group of props.groups) {
     const hit = group.items.find((item) => item.key === props.activeKey)
@@ -109,7 +115,10 @@ function isGroupCollapsed(groupId: string): boolean {
 }
 
 function toggleGroup(groupId: string): void {
-  collapsedGroups.value[groupId] = !collapsedGroups.value[groupId]
+  const willExpand = isGroupCollapsed(groupId)
+  for (const group of props.groups) {
+    collapsedGroups.value[group.id] = !(willExpand && group.id === groupId)
+  }
 }
 
 function navigateToTip(group: NavGroup): void {
@@ -145,7 +154,11 @@ watch(
     drawerOpen.value = false
     const routeKey = props.activeKey as RouteKey
     const groupId = GROUP_BY_ROUTE_KEY[routeKey]?.id
-    if (groupId) collapsedGroups.value[groupId] = false
+    if (groupId) {
+      for (const group of props.groups) {
+        collapsedGroups.value[group.id] = group.id !== groupId
+      }
+    }
   },
 )
 
