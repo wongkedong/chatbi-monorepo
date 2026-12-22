@@ -95,11 +95,9 @@ const activeGroupId = computed<string>(() => {
   return GROUP_BY_ROUTE_KEY[routeKey]?.id || ''
 })
 
-// 默认收纳：仅展开当前路由所属分组，其余分组折叠
+// 默认收纳：所有一级分组折叠，点击后再展开二级菜单
 const collapsedGroups = ref<Record<string, boolean>>(
-  Object.fromEntries(
-    props.groups.map((group) => [group.id, group.id !== activeGroupId.value]),
-  ),
+  Object.fromEntries(props.groups.map((group) => [group.id, true])),
 )
 
 const activeRouteLabel = computed<string>(() => {
@@ -209,17 +207,17 @@ onUnmounted(() => {
         <div v-for="group in groups" :key="group.id" class="space-y-0.5">
           <button
             type="button"
-            class="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 transition hover:bg-slate-50 hover:text-slate-600"
+            class="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-bold text-slate-700 transition hover:bg-slate-50 hover:text-slate-900"
             :title="`${group.label}：${group.description}`"
             :aria-expanded="!isGroupCollapsed(group.id)"
             @click="toggleGroup(group.id)"
           >
-            <component :is="groupIcon(group)" class="h-3.5 w-3.5 shrink-0" />
-            <span class="min-w-0 flex-1 truncate text-left text-xs font-semibold tracking-normal text-slate-500">
+            <component :is="groupIcon(group)" class="h-4 w-4 shrink-0 text-slate-500" />
+            <span class="min-w-0 flex-1 truncate text-left text-sm font-bold text-slate-700">
               {{ group.label }}
             </span>
             <ChevronDown
-              class="h-3.5 w-3.5 shrink-0 transition-transform"
+              class="h-4 w-4 shrink-0 text-slate-400 transition-transform"
               :class="isGroupCollapsed(group.id) ? '-rotate-90' : ''"
             />
           </button>
@@ -229,7 +227,7 @@ onUnmounted(() => {
               v-for="item in group.items"
               :key="item.key"
               type="button"
-              class="group relative flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-sm transition"
+              class="group relative flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-xs transition"
               :class="
                 activeKey === item.key
                   ? 'border-blue-100 bg-blue-50 font-medium text-blue-700'
@@ -238,7 +236,7 @@ onUnmounted(() => {
               :title="item.description"
               @click="selectNav(item.key)"
             >
-              <component :is="routeIcon(item.key)" class="h-4 w-4 shrink-0" />
+              <component :is="routeIcon(item.key)" class="h-3.5 w-3.5 shrink-0" />
               <span class="truncate">{{ item.label }}</span>
             </button>
           </div>
@@ -603,15 +601,15 @@ onUnmounted(() => {
 
           <nav class="custom-scrollbar flex-1 space-y-4 overflow-y-auto p-3">
             <div v-for="group in groups" :key="group.id" class="space-y-1">
-              <div class="flex items-center gap-2 px-2 py-1 text-[11px] font-semibold text-slate-400">
-                <component :is="groupIcon(group)" class="h-3.5 w-3.5 shrink-0" />
+              <div class="flex items-center gap-2 px-2 py-1 text-sm font-bold text-slate-700">
+                <component :is="groupIcon(group)" class="h-4 w-4 shrink-0 text-slate-500" />
                 <span class="truncate">{{ group.label }}</span>
               </div>
               <button
                 v-for="item in group.items"
                 :key="item.key"
                 type="button"
-                class="flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition"
+                class="flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition"
                 :class="
                   activeKey === item.key
                     ? 'border-blue-100 bg-blue-50 font-medium text-blue-700'
