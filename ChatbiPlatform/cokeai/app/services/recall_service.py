@@ -904,6 +904,13 @@ def _rule_referenced_pool_ids(triggered_rules: list[dict[str, Any]]) -> list[str
     if isinstance(time_range, dict):
         _add(time_range.get("time_pool_id"))
     for rule in triggered_rules or []:
+        if not isinstance(rule, dict):
+            continue
+        if str(rule.get("rule_type") or "").upper() not in {
+            "NAMED_FILTER",
+            "DEFAULT_SCOPE",
+        }:
+            continue
         expr = rule.get("filter_expr_json") if isinstance(rule, dict) else None
         if isinstance(expr, dict):
             for key in ("pool_id", "time_pool_id", "value_pool_id", "target_pool_id"):

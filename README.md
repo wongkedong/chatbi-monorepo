@@ -46,7 +46,8 @@ Monorepo + 独立前端 + 双后端 + PostgreSQL（pgvector）+ Nginx / Docker C
         ├── test_phase2b_e2e.py     # Phase 2B 可观测性、MySQL 跨库接入与安全全栈验收（12 项）
         ├── test_phase2_5_ck_e2e.py # Phase 2.5 ClickHouse 零代码扩域与全栈验收（8 项）
         ├── test_phase6b_e2e.py     # Phase 6B 混合 RAG、多版本 Alias 留优与评测全栈验收（10 项）
-        └── test_phase10a_e2e.py    # Phase 10A 业务实体/字段分组/单轨派生/防重名导入/业务规则全栈验收（6 场景）
+        ├── test_phase10a_e2e.py    # Phase 10A 业务实体/字段分组/单轨派生/防重名导入/业务规则全栈验收（6 场景）
+        └── test_phase10b_e2e.py    # Phase 10B 干净四件套分组召回/规则注入/智能 0-JOIN/噪声隔离全栈验收（5 场景）
 ```
 
 ### 关键边界
@@ -879,6 +880,14 @@ cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run bu
 LLM_MODE=mock docker compose up --build -d
 pytest tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase7b_e2e.py tests/e2e/test_phase9_e2e.py -v
 
+# Phase 10B：干净四件套分组召回 / 业务口径与规则注入 / 智能 0-JOIN 与主表 Anchor 切换 / 噪声列隔离
+pytest ChatbiPlatform/cokeai/tests/test_phase10b_quad_set_rag.py -q
+pytest ChatbiPlatform/cokecatalog/tests/test_phase10b_smart_0join.py -q
+cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+LLM_MODE=mock docker compose up --build -d
+pytest tests/e2e/test_phase10b_e2e.py tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase9_e2e.py -v
+python tests/phase8_ab/run_ab_benchmark.py
+
 # Phase 9：零幻觉异步流式总结 / 截断伴随全局聚合 / 逐句数值核验 / RLS 口径声明
 pytest ChatbiPlatform/cokecatalog/tests/test_phase9_profiler_companion.py -q
 pytest ChatbiPlatform/cokecatalog/tests/test_phase9_verifier_sse.py -q
@@ -955,4 +964,28 @@ pytest tests/e2e/test_phase6b_e2e.py tests/e2e/test_phase6a_e2e.py -v
   pytest tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase7b_e2e.py tests/e2e/test_phase9_e2e.py -v
   ```
 
-> 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。Phase 10A 新增 `test_phase10a_e2e.py` 6 项全栈黑盒场景（实体生命周期/字段分组防呆删除、单轨实体关系派生无跨库边、防重名物理列导入预检、业务口径规则与快照同步、RBAC 与隔离边界静态资源复核）。
+### Phase 10B：干净四件套分组召回、业务口径规则注入与智能 0-JOIN 编译
+
+- **干净四件套（实体 + 关系 + 分组去重语义字段 + 业务规则）**：
+  - `cokeai` 在 BM25 / 向量召回与候选组装阶段硬过滤 `ai_visible=false`、`is_join_only=true` 的噪声列，并记录 `filtered_noise_count`，确保模型只看到唯一业务主键；
+  - `recall_service` 按快照 `field_groups` 的 `group_name` / `trigger_keywords` 进行字段分组（Aspect）主题召回，例如“风险情况”自动拉起 `grp_prod_risk` 下的风控指标；
+  - 新增 `rule_matcher.py` 精准匹配 `NAMED_FILTER` / `DEFAULT_SCOPE` / `TERM_CONVENTION` 三类业务口径规则（仅 `is_active=true`），DSL 与 S2SQL 的 Prompt 同步升级为「实体 → 字段分组」分层缩进 + 独立业务口径与规则区块，且均支持 Mock 模式泛化主题问句与命名规则问句。
+- **智能 0-JOIN 与主表 Anchor 安全切换**：
+  - `cokecatalog/sql_router.py` 仅在查询列全部被快照单表覆盖、当前用户 RLS 不依赖主表且触发规则所需列均在快照表上存在时采用 `SMART_0_JOIN`；任一条件不满足即回退 `ANCHOR_JOIN` 并优先取主表业务键 `prod_code`；
+  - `sql_compiler.py` / `s2sql_translator.py` 双引擎在确定性阶段自动补齐遗漏的命名筛选与默认口径强制条件，并在编译期对智能 0-JOIN 结果按当前用户进行安全复验；
+  - 《取数说明书》与审计日志新增 `triggered_rules`、`join_strategy`、`join_strategy_reason`、`rule_enforcements` 透出；前端 `CaliberCapsule.vue` 展示「生效的业务口径与规则」与「关联优化策略」徽章，`RecallDebugSandbox.vue` 新增「干净四件套预览」分栏（命中分组 / 业务规则 / 噪声隔离统计）。
+- **Phase 10B 验收命令**：
+  ```bash
+  # Task 1 / Task 2 单元验收
+  pytest ChatbiPlatform/cokeai/tests/test_phase10b_quad_set_rag.py -q
+  pytest ChatbiPlatform/cokecatalog/tests/test_phase10b_smart_0join.py -q
+  # 契约刷新、类型检查与生产构建
+  cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+  # 全栈健康启动与黑盒 E2E（Phase 10B 5 场景 + Phase 10A / Phase 9 回归）
+  LLM_MODE=mock docker compose up --build -d
+  pytest tests/e2e/test_phase10b_e2e.py tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase9_e2e.py -v
+  # 双引擎 AB 基准回归（RLS 越权 / N:M 膨胀 / 跨库非法 SQL 安全红线须为 0）
+  python tests/phase8_ab/run_ab_benchmark.py
+  ```
+
+> 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。Phase 10A 新增 `test_phase10a_e2e.py` 6 项全栈黑盒场景（实体生命周期/字段分组防呆删除、单轨实体关系派生无跨库边、防重名物理列导入预检、业务口径规则与快照同步、RBAC 与隔离边界静态资源复核）；Phase 10B 新增 `test_phase10b_e2e.py` 5 项全栈黑盒场景（主题分组召回与 JOIN_ONLY 噪声隔离、命名筛选与默认口径生效、智能 0-JOIN 单表直查、主表属性 / RLS 强制 Anchor 回退、DSL / S2SQL 双引擎一致性与 `cokeai` 零 DB/Redis 直连）。

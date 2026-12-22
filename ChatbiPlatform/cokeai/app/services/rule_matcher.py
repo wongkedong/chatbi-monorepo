@@ -217,12 +217,21 @@ def _resolve_entity_ids(
         text = str(item or "").strip()
         if text:
             resolved.add(text)
+    top_recalled_domains = {
+        str(pool.get("domain_id") or "").strip()
+        for pool in (recalled_pools or [])[:5]
+        if isinstance(pool, dict) and str(pool.get("domain_id") or "").strip()
+    }
     for pool in recalled_pools or []:
         if not isinstance(pool, dict):
             continue
         text = str(pool.get("entity_id") or "").strip()
-        if text:
-            resolved.add(text)
+        if not text:
+            continue
+        pool_domain = str(pool.get("domain_id") or "").strip()
+        if top_recalled_domains and pool_domain and pool_domain not in top_recalled_domains:
+            continue
+        resolved.add(text)
     domain_ids = {
         str(domain.get("domain_id") or "").strip()
         for domain in domains
@@ -235,7 +244,11 @@ def _resolve_entity_ids(
         if not entity_id:
             continue
         entity_domain = str(entity.get("domain_id") or "").strip()
-        domain_hit = bool(entity_domain and entity_domain in domain_ids)
+        if not entity_domain or entity_domain not in domain_ids:
+            continue
+        if top_recalled_domains and entity_domain not in top_recalled_domains:
+            continue
+        domain_hit = True
         name_hit = False
         for key in ("entity_name", "display_name"):
             name = str(entity.get(key) or "").strip()
@@ -302,6 +315,19 @@ def match_rules(
         for domain in matched_domains
         if str(domain.get("domain_id") or "").strip()
     }
+    # 以实际召回 Top 字段池所属业务域收敛规则域，避免跨库混合召回时
+    # 产品域默认口径误命中 ClickHouse / 其他业务域查询并引入跨库字段池。
+    top_recalled_domains = {
+        str(pool.get("domain_id") or "").strip()
+        for pool in (recalled_pools or [])[:5]
+        if isinstance(pool, dict) and str(pool.get("domain_id") or "").strip()
+    }
+    if top_recalled_domains and matched_domain_ids:
+        scoped = matched_domain_ids & top_recalled_domains
+        if scoped:
+            matched_domain_ids = scoped
+        else:
+            matched_domain_ids = set()
     matched_entity_ids = _resolve_entity_ids(q, matched_domains, recalled_pools, entity_ids)
     explicit_time = (
         bool(has_explicit_time)

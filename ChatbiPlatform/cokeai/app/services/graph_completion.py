@@ -678,6 +678,11 @@ def complete_topology(
     ) -> None:
         pool_key = str(pool_id or "").strip()
         already_recalled = bool(pool_key and pool_key in existing_pool_ids)
+        if pool_key and (
+            pool_key not in catalog
+            or _is_noise_pool_entry(catalog.get(pool_key))
+        ):
+            pool_key = ""
         key = f"pool:{pool_key}" if pool_key else f"column:{field_name.lower()}"
         if key in completion_by_key:
             entry = completion_by_key[key]
@@ -745,7 +750,10 @@ def complete_topology(
             pool_id = str(mapping.get("pool_id") or "").strip() or None
             if pool_id and pool_id in base_broken_pools:
                 return None, mapping, obj_meta
-            if pool_id and _is_noise_pool_entry(catalog.get(pool_id)):
+            if pool_id and (
+                pool_id not in catalog
+                or _is_noise_pool_entry(catalog.get(pool_id))
+            ):
                 return None, mapping, obj_meta
             return pool_id, mapping, obj_meta
         # 尝试从字段池目录按池名/对象映射反查

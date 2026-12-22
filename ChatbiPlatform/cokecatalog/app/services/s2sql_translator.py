@@ -1305,6 +1305,7 @@ def translate_s2sql(
         meta.get("business_rules") or [],
         question=str(question or ""),
         pools=pools,
+        scope_pool_ids=pool_ids,
     )
     rule_constraints = rule_engine.extract_rule_constraints(resolved_rules)
     valid_rule_conditions = [

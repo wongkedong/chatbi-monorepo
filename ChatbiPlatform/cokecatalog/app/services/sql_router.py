@@ -798,16 +798,21 @@ def _check_snapshot_smart_eligible(
     )
     if snapshot_error:
         return False, snapshot_error
+    if snapshot_policies:
+        return (
+            False,
+            f"当前用户命中 RLS 行级隔离策略 {snapshot_policies}，需回退主表 Anchor 关联以确保权限语义一致",
+        )
     if isinstance(anchor_obj, dict):
         anchor_policies, anchor_columns, anchor_error = _rls_requirements_for_object(
             anchor_obj, rls_rules, auth_user
         )
         if anchor_error:
             return False, anchor_error
-        if set(anchor_policies) != set(snapshot_policies):
+        if anchor_policies:
             return (
                 False,
-                "主表与快照对象的 RLS 策略不一致，无法语义等价下推",
+                f"当前用户命中主表 RLS 行级隔离策略 {anchor_policies}，必须锚定主表 Anchor JOIN",
             )
     else:
         anchor_columns = set()
@@ -1985,6 +1990,7 @@ def route_query(
         db_rules,
         question=str(question or ""),
         pools=pools,
+        scope_pool_ids=original_pools,
     )
     rule_pool_ids = [
         pool_id

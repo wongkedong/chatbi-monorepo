@@ -2587,6 +2587,7 @@ def _prepare_rule_enforcement(
         meta.get("business_rules") or [],
         question=str(question or ""),
         pools=pools,
+        scope_pool_ids=dsl.collect_pool_ids(),
     )
     constraints = rule_engine.extract_rule_constraints(resolved_rules)
     valid_conditions = [

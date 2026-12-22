@@ -261,13 +261,14 @@ def resolve_triggered_rules(
     entity_ids: set[str] | list[str] | None = None,
     domains: list[dict[str, Any]] | None = None,
     explicit_time: bool | None = None,
+    scope_pool_ids: list[str] | set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """合并解析调用方显式传入的触发规则与 meta 规则快照；raw_rules=None 时可按问句匹配。"""
     normalized_db = normalize_rules(db_rules)
     if raw_rules is None:
         if not str(question or "").strip():
             return []
-        return match_rules(
+        result = match_rules(
             question,
             normalized_db,
             pools=pools,
@@ -275,45 +276,60 @@ def resolve_triggered_rules(
             domains=domains,
             explicit_time=explicit_time,
         )
-    db_by_id = {item["rule_id"]: item for item in normalized_db}
-    result: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in raw_rules or []:
-        base: dict[str, Any] | None = None
-        extras: dict[str, Any] = {}
-        if isinstance(item, str):
-            base = copy.deepcopy(db_by_id.get(item.strip()))
-        elif isinstance(item, dict):
-            rule_id = str(item.get("rule_id") or "").strip()
-            db_item = db_by_id.get(rule_id) if rule_id else None
-            if db_item is not None:
-                merged = copy.deepcopy(db_item)
-                merged.update({k: v for k, v in item.items() if v is not None})
-                base = normalize_rule(merged)
-                for key in ("matched_term", "trigger_reason"):
-                    if item.get(key):
-                        extras[key] = item[key]
-            else:
-                base = normalize_rule(item)
-                for key in ("matched_term", "trigger_reason"):
-                    if item.get(key):
-                        extras[key] = item[key]
-        if base is None:
-            continue
-        rule_id = base["rule_id"]
-        if rule_id in seen:
-            continue
-        seen.add(rule_id)
-        base.update(extras)
-        result.append(base)
-    result.sort(
-        key=lambda item: (
-            RULE_TYPE_ORDER.index(item["rule_type"])
-            if item["rule_type"] in RULE_TYPE_ORDER
-            else 99,
-            item["rule_id"],
+    else:
+        db_by_id = {item["rule_id"]: item for item in normalized_db}
+        result = []
+        seen: set[str] = set()
+        for item in raw_rules or []:
+            base: dict[str, Any] | None = None
+            extras: dict[str, Any] = {}
+            if isinstance(item, str):
+                base = copy.deepcopy(db_by_id.get(item.strip()))
+            elif isinstance(item, dict):
+                rule_id = str(item.get("rule_id") or "").strip()
+                db_item = db_by_id.get(rule_id) if rule_id else None
+                if db_item is not None:
+                    merged = copy.deepcopy(db_item)
+                    merged.update({k: v for k, v in item.items() if v is not None})
+                    base = normalize_rule(merged)
+                    for key in ("matched_term", "trigger_reason"):
+                        if item.get(key):
+                            extras[key] = item[key]
+                else:
+                    base = normalize_rule(item)
+                    for key in ("matched_term", "trigger_reason"):
+                        if item.get(key):
+                            extras[key] = item[key]
+            if base is None:
+                continue
+            rule_id = base["rule_id"]
+            if rule_id in seen:
+                continue
+            seen.add(rule_id)
+            base.update(extras)
+            result.append(base)
+        result.sort(
+            key=lambda item: (
+                RULE_TYPE_ORDER.index(item["rule_type"])
+                if item["rule_type"] in RULE_TYPE_ORDER
+                else 99,
+                item["rule_id"],
+            )
         )
-    )
+    if scope_pool_ids is not None and pools:
+        scoped_domains = {
+            str((pools.get(pool_id) or {}).get("domain_id") or "").strip()
+            for pool_id in scope_pool_ids
+            if pool_id in pools
+            and str((pools.get(pool_id) or {}).get("domain_id") or "").strip()
+        }
+        if scoped_domains:
+            result = [
+                rule
+                for rule in result
+                if not rule.get("domain_id")
+                or str(rule.get("domain_id")) in scoped_domains
+            ]
     return result
 
 
@@ -418,6 +434,11 @@ def referenced_pool_ids(rules: list[dict[str, Any]] | None) -> list[str]:
         _add(time_range.get("time_pool_id"))
     for rule in rules or []:
         if not isinstance(rule, dict):
+            continue
+        if str(rule.get("rule_type") or "").upper() not in {
+            "NAMED_FILTER",
+            "DEFAULT_SCOPE",
+        }:
             continue
         expr = _parse_expr(rule.get("filter_expr_json"))
         if not expr:
