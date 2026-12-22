@@ -174,11 +174,15 @@ def _scope_sentence(fact_pack: dict[str, Any]) -> str:
             f"本次统计范围仅基于前 {_format_count(displayed_rows)} 条样本"
         )
     else:
-        scope_text = f"本次统计范围为全量 {_format_count(total_rows)} 条记录"
+        rows_text = _format_count(total_rows)
+        scope_text = (
+            f"本次统计范围为全量 {rows_text} 条记录，"
+            f"本次查询共返回 {rows_text} 条结果"
+        )
 
-    if rls_text.endswith(("。", "；", ";", "！", "!")):
+    if rls_text.endswith(("。", "；", "！", "!")):
         return f"{rls_text}{scope_text}。"
-    return f"{rls_text}；{scope_text}。"
+    return f"{rls_text}，{scope_text}。"
 
 
 def _split_sentences(text: str) -> list[str]:

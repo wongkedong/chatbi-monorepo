@@ -66,6 +66,11 @@ def serialize_snapshot(row: dict[str, Any]) -> dict[str, Any]:
         "chart_spec_json": chart_spec,
         "chart_spec": chart_spec,
         "summary": str(row.get("summary") or ""),
+        "summary_text": str(row.get("summary_text") or row.get("summary") or ""),
+        "summary_mode": row.get("summary_mode"),
+        "is_truncated": bool(row.get("is_truncated", False)),
+        "aggregation_scope": row.get("aggregation_scope"),
+        "rls_scope_text": row.get("rls_scope_text"),
         "analysis_mode": str(row.get("analysis_mode") or "SQL"),
         "sandbox_code": row.get("sandbox_code"),
         "created_at": _json_safe(row.get("created_at")),
@@ -140,17 +145,41 @@ def create_snapshot(
     return serialize_snapshot(dict(row))
 
 
-def update_snapshot_summary(snapshot_id: str, summary: str) -> None:
-    """补写流式问数生成完成后的摘要文本（仅更新 summary，不修改冻结数据）。"""
+def update_snapshot_summary(
+    snapshot_id: str,
+    summary: str,
+    *,
+    summary_mode: str | None = None,
+    is_truncated: bool | None = None,
+    aggregation_scope: str | None = None,
+    rls_scope_text: str | None = None,
+) -> None:
+    """补写流式问数生成完成后的摘要与 Phase 9 核验/RLS 元数据（不修改冻结数据）。"""
     try:
         parsed_id = uuid.UUID(str(snapshot_id))
     except (TypeError, ValueError, AttributeError):
         return
+    summary_value = str(summary or "")
     conn = get_meta_conn()
     try:
+        assignments = ["summary = %s", "summary_text = %s"]
+        params: list[Any] = [summary_value, summary_value]
+        if summary_mode is not None:
+            assignments.append("summary_mode = %s")
+            params.append(str(summary_mode))
+        if is_truncated is not None:
+            assignments.append("is_truncated = %s")
+            params.append(bool(is_truncated))
+        if aggregation_scope is not None:
+            assignments.append("aggregation_scope = %s")
+            params.append(str(aggregation_scope))
+        if rls_scope_text is not None:
+            assignments.append("rls_scope_text = %s")
+            params.append(str(rls_scope_text))
+        params.append(parsed_id)
         conn.execute(
-            "UPDATE query_snapshot SET summary = %s WHERE snapshot_id = %s",
-            (str(summary or ""), parsed_id),
+            f"UPDATE query_snapshot SET {', '.join(assignments)} WHERE snapshot_id = %s",
+            params,
         )
         conn.commit()
     except Exception:

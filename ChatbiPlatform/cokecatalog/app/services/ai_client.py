@@ -392,6 +392,49 @@ async def stream_nlg(
         raise AIServiceError(f"cokeai 流式解读失败：{exc}") from exc
 
 
+async def stream_summary(
+    *,
+    fact_pack: dict[str, Any],
+    model_version: str | None = None,
+    correction_feedback: str | None = None,
+) -> AsyncIterator[str]:
+    """调用 cokeai /internal/v1/summary/stream，逐句产出受控总结 delta 文本。"""
+    settings = get_settings()
+    timeout = httpx.Timeout(settings.AI_STREAM_TIMEOUT, connect=5.0)
+    payload: dict[str, Any] = {"fact_pack": fact_pack or {}}
+    if model_version:
+        payload["model_version"] = str(model_version)
+    if correction_feedback:
+        payload["correction_feedback"] = str(correction_feedback)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+            async with client.stream(
+                "POST",
+                _ai_url("/internal/v1/summary/stream"),
+                json=payload,
+                headers=_internal_headers(),
+            ) as response:
+                response.raise_for_status()
+                async for raw_line in response.aiter_lines():
+                    line = (raw_line or "").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[len("data:") :].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = event.get("delta") if isinstance(event, dict) else None
+                    if delta:
+                        yield str(delta)
+    except httpx.TimeoutException as exc:
+        raise AIServiceTimeout(f"cokeai 受控总结流式调用超时：{exc}") from exc
+    except httpx.HTTPError as exc:
+        raise AIServiceError(f"cokeai 受控总结流式调用失败：{exc}") from exc
+
+
 async def generate_nlg_summary(
     *,
     trace_id: str,

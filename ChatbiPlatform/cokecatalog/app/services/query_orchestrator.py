@@ -25,15 +25,18 @@ from app.security.auth import AuthUser, resolve_auth_user
 from app.observability import observe_llm_latency, observe_query, observe_sql_exec
 from app.services import (
     ai_client,
+    companion_agg_service,
     diagnosis_service,
     dict_translator,
     masking_service,
     memory_feedback_service,
     model_routing_service,
+    result_profiler,
     sandbox_client,
     s2sql_translator,
     session_service,
     snapshot_service,
+    summary_verifier,
 )
 from app.services.sql_compiler import CompileError, compile_sql
 from app.services.sql_router import (
@@ -347,6 +350,11 @@ def _write_audit_log(
     corrected_s2sql: str | None = None,
     sc_consensus_score: float | None = None,
     rule_corrections: list[str] | None = None,
+    summary_text: str | None = None,
+    summary_mode: str | None = None,
+    is_truncated: bool = False,
+    aggregation_scope: str | None = None,
+    rls_scope_text: str | None = None,
 ) -> None:
     _ = rule_corrections
     conn = get_meta_conn()
@@ -357,8 +365,9 @@ def _write_audit_log(
             " caliber_card, row_count, duration_ms, status, answer_summary, error_message, "
             " session_id, turn_index, intent_type, datasource_id, cache_hit, "
             " model_version, prompt_mode, prompt_tokens, completion_tokens, "
-            " engine_mode, sc_votes, parsed_s2sql, corrected_s2sql, sc_consensus_score) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " engine_mode, sc_votes, parsed_s2sql, corrected_s2sql, sc_consensus_score, "
+            " summary_text, summary_mode, is_truncated, aggregation_scope, rls_scope_text) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 trace_id,
                 user_id,
@@ -386,6 +395,11 @@ def _write_audit_log(
                 parsed_s2sql,
                 corrected_s2sql,
                 sc_consensus_score,
+                summary_text,
+                summary_mode,
+                bool(is_truncated),
+                aggregation_scope,
+                rls_scope_text,
             ),
         )
         conn.commit()
@@ -853,6 +867,87 @@ def _execute_ready_query(
         "cache_key": cache_key,
         **payload,
     }
+
+
+def _execute_stream_query_with_probe(
+    compiled: Any,
+) -> tuple[list[str], list[dict[str, Any]], bool, int]:
+    """以 LIMIT (N+1) 探测主查询截断，返回截断后前 N 行与 is_truncated 标记。"""
+    probed_sql = compiled.sql
+    limit_value = 0
+    probe_applied = False
+    try:
+        probed_sql, limit_value = companion_agg_service.rewrite_limit_for_probe(
+            compiled.sql,
+            dialect=str(getattr(compiled, "dialect", "postgres") or "postgres"),
+        )
+        probe_applied = True
+    except Exception as exc:  # noqa: BLE001 - 改写失败回退原查询，不阻断主流程
+        logger.warning("截断探测 SQL 改写失败，回退原始查询：%s", exc)
+    columns, rows = execute_compiled_sql(probed_sql, compiled.datasource_id)
+    rows = _drop_empty_aggregate_rows(rows)
+    if probe_applied and limit_value > 0 and len(rows) > limit_value:
+        return columns, rows[:limit_value], True, limit_value
+    return columns, rows, False, limit_value if probe_applied else 0
+
+
+async def _generate_verified_summary(
+    fact_pack: Any,
+    trace_id: str,
+    *,
+    model_version: str | None = None,
+) -> tuple[str, str, list[str]]:
+    """调用 cokeai 受控流式总结并逐句核验；失败时 1 次纠错重写，再失败降级确定性模板。"""
+    pack_dict = (
+        fact_pack.model_dump(mode="json")
+        if hasattr(fact_pack, "model_dump")
+        else dict(fact_pack or {})
+    )
+    feedback: str | None = None
+    for attempt in range(2):
+        buffer = summary_verifier.SentenceBuffer()
+        verified_sentences: list[str] = []
+        failure_feedback = ""
+        try:
+            async for delta in ai_client.stream_summary(
+                fact_pack=pack_dict,
+                model_version=model_version,
+                correction_feedback=feedback,
+            ):
+                for sentence in buffer.feed(delta):
+                    verdict = summary_verifier.verify_sentence(sentence, pack_dict)
+                    if not verdict.verified:
+                        failure_feedback = verdict.correction_feedback or verdict.reason
+                        break
+                    verified_sentences.append(sentence)
+                if failure_feedback:
+                    break
+            if not failure_feedback:
+                for sentence in buffer.flush():
+                    verdict = summary_verifier.verify_sentence(sentence, pack_dict)
+                    if not verdict.verified:
+                        failure_feedback = verdict.correction_feedback or verdict.reason
+                        break
+                    verified_sentences.append(sentence)
+        except Exception as exc:  # noqa: BLE001 - AI 服务异常纳入统一降级
+            failure_feedback = f"流式总结服务异常：{exc}"
+        if not failure_feedback and verified_sentences:
+            return "LLM_VERIFIED", "".join(verified_sentences), verified_sentences
+        if not failure_feedback:
+            failure_feedback = "未收到有效总结内容"
+        logger.warning(
+            "流式总结第 %d 次逐句核验未通过（trace_id=%s）：%s",
+            attempt + 1,
+            trace_id,
+            failure_feedback,
+        )
+        feedback = failure_feedback
+
+    template_text = summary_verifier.render_deterministic_template(pack_dict)
+    template_sentences = summary_verifier.split_summary_sentences(template_text)
+    if not template_sentences:
+        template_sentences = [template_text]
+    return "TEMPLATE_FALLBACK", "".join(template_sentences), template_sentences
 
 
 async def _recommend_chart_spec(
@@ -2679,6 +2774,8 @@ async def stream_ask_events(
                         "caliber_card",
                         "compiled_sql",
                         "datasource_id",
+                        "columns_meta",
+                        "is_truncated",
                     }
                     if required_cache_keys <= set(cached.keys()):
                         cached_payload = cached
@@ -2734,6 +2831,15 @@ async def stream_ask_events(
                     "缓存命中",
                     ["Redis 结果缓存", f"{cached_row_count} 行", "0ms"],
                 )
+                cached_columns_meta = list(cached_payload.get("columns_meta") or [])
+                cached_dialect = str(cached_payload.get("dialect") or "postgres")
+                if not cached_columns_meta:
+                    try:
+                        _cache_compiled = compile_sql(dsl, plan, auth_user)
+                        cached_columns_meta = list(_cache_compiled.columns_meta)
+                        cached_dialect = str(_cache_compiled.dialect or cached_dialect)
+                    except Exception:  # noqa: BLE001
+                        cached_columns_meta = []
                 execution = {
                     "cache_hit": True,
                     "cache_key": cache_key,
@@ -2745,6 +2851,9 @@ async def stream_ask_events(
                         cached_payload.get("datasource_id") or "ds_default_pg"
                     ),
                     "masked_columns": cached_masked,
+                    "is_truncated": bool(cached_payload.get("is_truncated", False)),
+                    "columns_meta": cached_columns_meta,
+                    "dialect": cached_dialect,
                 }
             else:
                 yield "stage", _emit_stage(
@@ -2785,11 +2894,10 @@ async def stream_ask_events(
                     ["只读执行", "脱敏前置"],
                 )
                 data_started = time.perf_counter()
-                columns, rows = execute_compiled_sql(
-                    compiled.sql, compiled.datasource_id
+                columns, rows, is_truncated, _probe_limit = _execute_stream_query_with_probe(
+                    compiled
                 )
                 db_ms = _duration_ms(data_started)
-                rows = _drop_empty_aggregate_rows(rows)
                 # 严格顺序：脱敏前置 -> 枚举物理码反向中文回译
                 rows, masked_columns = masking_service.mask_rows(
                     rows, compiled.masking_specs, auth_user
@@ -2820,6 +2928,9 @@ async def stream_ask_events(
                     "compiled_sql": compiled.sql,
                     "datasource_id": compiled.datasource_id,
                     "masked_columns": masked_columns,
+                    "columns_meta": list(compiled.columns_meta or []),
+                    "is_truncated": bool(is_truncated),
+                    "dialect": str(compiled.dialect or "postgres"),
                 }
                 if use_cache:
                     redis_client.set_cached_result(cache_key, payload)
@@ -2835,6 +2946,9 @@ async def stream_ask_events(
         masked_columns = execution["masked_columns"]
         cache_hit = bool(execution["cache_hit"])
         datasource_id = execution["datasource_id"]
+        is_truncated_current = bool(execution.get("is_truncated", False))
+        columns_meta_current = list(execution.get("columns_meta") or [])
+        dialect_current = str(execution.get("dialect") or "postgres")
         analysis_mode = str(execution.get("analysis_mode") or ("PYTHON_SANDBOX" if complex_mode else "SQL"))
         sandbox_code = execution.get("sandbox_code")
         insights = list(execution.get("insights") or [])
@@ -2903,6 +3017,7 @@ async def stream_ask_events(
             "analysis_mode": analysis_mode,
             "sandbox_code": sandbox_code,
             "insights": insights,
+            "is_truncated": is_truncated_current,
         }
         if complex_mode:
             result_payload["base_fetch_dsl"] = execution.get("base_fetch_dsl")
@@ -2912,25 +3027,181 @@ async def stream_ask_events(
             )
         yield "result", result_payload
 
-        summary_parts: list[str] = []
-        nlg_started = time.perf_counter()
+        summary_text = ""
+        summary_mode = "SKIPPED"
+        aggregation_scope_final = "FULL_MEMORY"
+        rls_scope_text = result_profiler.resolve_rls_scope_text(
+            auth_user,
+            caliber_card=caliber_card,
+            rls_scope=str((caliber_card or {}).get("rls_scope") or "") or None,
+        )
+        summary_started = time.perf_counter()
+        fact_pack: Any = None
+        summary_start_emitted = False
         try:
-            async for delta in ai_client.stream_nlg(
-                trace_id=trace_id,
-                question=question,
-                caliber_card=caliber_card,
-                columns=columns,
-                rows_preview=rows[:20],
-            ):
-                summary_parts.append(delta)
-                yield "summary_delta", {"delta": delta}
-        finally:
-            observe_llm_latency(time.perf_counter() - nlg_started)
+            auto_summarize = result_profiler.should_auto_summarize(
+                rows, columns_meta_current, is_truncated_current
+            )
+            if not auto_summarize:
+                summary_mode = "SKIPPED"
+                yield "summary_done", {
+                    "trace_id": trace_id,
+                    "summary_mode": "SKIPPED",
+                    "verified": True,
+                    "latency_ms": 0,
+                    "rls_scope_text": rls_scope_text,
+                    "aggregation_scope": aggregation_scope_final,
+                }
+            else:
+                companion_result = None
+                if is_truncated_current and not complex_mode:
+                    companion_result = companion_agg_service.execute_companion_agg(
+                        compiled_sql,
+                        columns_meta_current,
+                        columns=columns,
+                        rows=rows,
+                        datasource_id=datasource_id,
+                        dialect=dialect_current,
+                        caliber_card=caliber_card,
+                        rls_scope_text=rls_scope_text,
+                    )
+                    if (
+                        companion_result.aggregation_scope == "FULL_COMPANION_AGG"
+                        and companion_result.total_rows is not None
+                    ):
+                        total_for_pack = int(companion_result.total_rows)
+                    else:
+                        total_for_pack = len(rows)
+                else:
+                    total_for_pack = len(rows)
+                fact_pack = result_profiler.build_fact_pack(
+                    question,
+                    rows,
+                    columns_meta_current,
+                    companion_agg=companion_result,
+                    auth_user=auth_user,
+                    rls_scope=str((caliber_card or {}).get("rls_scope") or "") or None,
+                    caliber_card=caliber_card,
+                    is_truncated=is_truncated_current,
+                    displayed_rows=len(rows),
+                    total_rows=total_for_pack,
+                    columns=columns,
+                )
+                aggregation_scope_final = str(fact_pack.aggregation_scope)
+                rls_scope_text = fact_pack.rls_scope_text
+                yield "summary_start", {
+                    "trace_id": trace_id,
+                    "aggregation_scope": aggregation_scope_final,
+                    "total_rows": int(fact_pack.total_rows),
+                    "rls_scope_text": rls_scope_text,
+                    "is_truncated": bool(fact_pack.is_truncated),
+                }
+                summary_start_emitted = True
+                model_config = model_routing_service.resolve_summary_model_config()
+                summary_model_version = (
+                    model_config.get("summary_model_version")
+                    if model_config.get("summary_enabled", True)
+                    else None
+                )
+                summary_mode, summary_text, sentences = await _generate_verified_summary(
+                    fact_pack,
+                    trace_id,
+                    model_version=summary_model_version,
+                )
+                for sentence in sentences:
+                    if sentence:
+                        yield "summary_chunk", {
+                            "sentence": sentence,
+                            "verified": True,
+                        }
+                # 向后兼容旧前端/旧测试的 summary_delta 事件
+                for sentence in sentences:
+                    if sentence:
+                        yield "summary_delta", {"delta": sentence}
+                summary_latency_ms = _duration_ms(summary_started)
+                yield "summary_done", {
+                    "trace_id": trace_id,
+                    "summary_mode": summary_mode,
+                    "verified": True,
+                    "latency_ms": summary_latency_ms,
+                    "rls_scope_text": rls_scope_text,
+                    "aggregation_scope": aggregation_scope_final,
+                    "is_truncated": is_truncated_current,
+                }
+        except Exception as summary_exc:  # noqa: BLE001 - 总结异常降级模板，不阻断主结果
+            logger.exception("Phase 9 流式总结管线异常，降级确定性模板")
+            if fact_pack is None:
+                try:
+                    fact_pack = result_profiler.build_fact_pack(
+                        question,
+                        rows,
+                        columns_meta_current,
+                        auth_user=auth_user,
+                        rls_scope=str((caliber_card or {}).get("rls_scope") or "") or None,
+                        caliber_card=caliber_card,
+                        is_truncated=is_truncated_current,
+                        displayed_rows=len(rows),
+                        total_rows=len(rows),
+                        columns=columns,
+                    )
+                except Exception:  # noqa: BLE001
+                    fact_pack = {
+                        "rls_scope_text": rls_scope_text,
+                        "aggregation_scope": "SAMPLE_TOP_N" if is_truncated_current else "FULL_MEMORY",
+                        "is_truncated": is_truncated_current,
+                        "displayed_rows": len(rows),
+                        "total_rows": len(rows),
+                        "metrics_profile": [],
+                        "valid_number_pool": [],
+                        "sample_rows": [],
+                    }
+            pack_dict = (
+                fact_pack.model_dump(mode="json")
+                if hasattr(fact_pack, "model_dump")
+                else dict(fact_pack)
+            )
+            aggregation_scope_final = str(pack_dict.get("aggregation_scope") or aggregation_scope_final)
+            rls_scope_text = str(pack_dict.get("rls_scope_text") or rls_scope_text)
+            if not summary_start_emitted:
+                yield "summary_start", {
+                    "trace_id": trace_id,
+                    "aggregation_scope": aggregation_scope_final,
+                    "total_rows": int(pack_dict.get("total_rows") or len(rows)),
+                    "rls_scope_text": rls_scope_text,
+                    "is_truncated": bool(pack_dict.get("is_truncated", is_truncated_current)),
+                }
+            template_text = summary_verifier.render_deterministic_template(pack_dict)
+            template_sentences = summary_verifier.split_summary_sentences(template_text)
+            if not template_sentences:
+                template_sentences = [template_text]
+            summary_mode = "TEMPLATE_FALLBACK"
+            summary_text = "".join(template_sentences)
+            for sentence in template_sentences:
+                if sentence:
+                    yield "summary_chunk", {"sentence": sentence, "verified": True}
+            for sentence in template_sentences:
+                if sentence:
+                    yield "summary_delta", {"delta": sentence}
+            yield "summary_done", {
+                "trace_id": trace_id,
+                "summary_mode": "TEMPLATE_FALLBACK",
+                "verified": True,
+                "latency_ms": _duration_ms(summary_started),
+                "rls_scope_text": rls_scope_text,
+                "aggregation_scope": aggregation_scope_final,
+                "is_truncated": is_truncated_current,
+            }
 
-        summary = "".join(summary_parts)
-        snapshot_service.update_snapshot_summary(snapshot_id, summary)
+        snapshot_service.update_snapshot_summary(
+            snapshot_id,
+            summary_text,
+            summary_mode=summary_mode,
+            is_truncated=is_truncated_current,
+            aggregation_scope=aggregation_scope_final,
+            rls_scope_text=rls_scope_text,
+        )
         session_service.update_turn_summary(
-            resolved_session_id, auth_user, turn_index, summary
+            resolved_session_id, auth_user, turn_index, summary_text
         )
         visual_summary, visual_badge, visual_tags = _visual_stage_payload(
             chart_spec, masked_columns
@@ -2959,7 +3230,7 @@ async def stream_ask_events(
                 row_count=row_count,
                 duration_ms=duration,
                 status="SUCCESS",
-                answer_summary=summary,
+                answer_summary=summary_text,
                 error_message=None,
                 session_id=resolved_session_id,
                 turn_index=turn_index,
@@ -2968,6 +3239,11 @@ async def stream_ask_events(
                 cache_hit=cache_hit,
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
+                summary_text=summary_text,
+                summary_mode=summary_mode,
+                is_truncated=is_truncated_current,
+                aggregation_scope=aggregation_scope_final,
+                rls_scope_text=rls_scope_text,
                 **s2sql_fields,
                             **_telemetry_audit_kwargs(telemetry),
 )
@@ -3398,6 +3674,11 @@ def list_audit_logs(limit: int = 20) -> list[dict[str, Any]]:
                 "corrected_dsl_json": _json_value(row.get("corrected_dsl_json")),
                 "annotated_by": row.get("annotated_by"),
                 "annotated_at": _normalize_value(row.get("annotated_at")),
+                "summary_text": row.get("summary_text"),
+                "summary_mode": row.get("summary_mode"),
+                "is_truncated": bool(row.get("is_truncated", False)),
+                "aggregation_scope": row.get("aggregation_scope"),
+                "rls_scope_text": row.get("rls_scope_text"),
             }
         )
     return logs
