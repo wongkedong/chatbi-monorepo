@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import RoleClarifyCard from '@/components/RoleClarifyCard.vue'
 import SandboxCodeDrawer from '@/components/SandboxCodeDrawer.vue'
 import SessionManagerModal from '@/components/SessionManagerModal.vue'
+import StageProgress from '@/components/StageProgress.vue'
 import TermSuggestPopover from '@/components/TermSuggestPopover.vue'
 import ZeroResultCard from '@/components/ZeroResultCard.vue'
 import { api } from '@/api/client'
@@ -35,6 +36,7 @@ import {
 import type {
   AlternativeInterpretation,
   ExecutionStep,
+  RecallTracePayload,
   RoleClarifyOption,
   SessionRecord,
   StreamSummaryChunkPayload,
@@ -144,6 +146,7 @@ interface ChatMessage {
   status: MessageStatus
   stageMessage: string
   executionSteps: ExecutionStep[]
+  recallTrace: RecallTracePayload | null
   clarify: StreamClarifyPayload | null
   roleClarification: StreamRoleClarificationPayload | null
   disambiguate: StreamDisambiguatePayload | null
@@ -443,6 +446,7 @@ function createMessage(
     status: 'streaming',
     stageMessage: '',
     executionSteps: createInitialExecutionSteps(),
+    recallTrace: null,
     clarify: null,
     roleClarification: null,
     disambiguate: null,
@@ -589,6 +593,9 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
         onStage: (payload) => {
           current.stageMessage = payload.summary || payload.message || current.stageMessage
           applyStageEvent(current.executionSteps, payload)
+          const stageRecallTrace =
+            payload.recall_trace || payload.execution_trace?.recall_trace || null
+          if (stageRecallTrace) current.recallTrace = stageRecallTrace
           scrollToBottom()
         },
         onClarify: (payload) => {
@@ -639,6 +646,8 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
         },
         onResult: (payload) => {
           current.result = payload
+          current.recallTrace =
+            payload.execution_trace?.recall_trace || payload.recall_trace || current.recallTrace
           current.disambiguate = null
           current.clarify = null
           current.roleClarification = null
@@ -844,6 +853,8 @@ async function applyRerun(message: ChatMessage, command: RerunCommand): Promise<
         },
         onResult: (payload) => {
           message.result = payload
+          message.recallTrace =
+            payload.execution_trace?.recall_trace || payload.recall_trace || message.recallTrace
           message.disambiguate = null
           message.clarify = null
           message.degraded = null
@@ -1351,12 +1362,20 @@ onUnmounted(() => {
 
         <div class="flex justify-start">
           <div class="w-full max-w-5xl">
-            <div v-if="msg.executionSteps.length" class="mb-2">
+            <div v-if="msg.status === 'streaming' && msg.executionSteps.length" class="mb-2">
+              <StageProgress :steps="msg.executionSteps" :message="msg.stageMessage" />
+            </div>
+            <div v-else-if="msg.executionSteps.length" class="mb-2">
               <ExecutionFlow
                 :steps="msg.executionSteps"
                 :total-latency-ms="msg.done?.latency_ms ?? null"
                 :finished="msg.status !== 'streaming'"
                 :question="msg.question"
+                :recall-trace="msg.recallTrace"
+                :debug-sql="msg.result?.debug_sql ?? ''"
+                :dsl="msg.result?.dsl_json ?? null"
+                :masked-columns="msg.result?.masked_columns || msg.maskedColumns || []"
+                :join-strategy="String(msg.result?.caliber_card?.join_strategy || '') || null"
               />
             </div>
 

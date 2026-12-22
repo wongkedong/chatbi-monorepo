@@ -130,7 +130,7 @@ export interface paths {
         };
         /**
          * Suggest Terms
-         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式字段池。
+         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式语义字段。
          */
         get: operations["suggest_terms_api_v1_query_suggest_terms_get"];
         put?: never;
@@ -840,7 +840,7 @@ export interface paths {
         };
         /**
          * Get Pools Snapshot
-         * @description 返回所有 ACTIVE 字段池精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
+         * @description 返回所有 ACTIVE 语义字段精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
          */
         get: operations["get_pools_snapshot_internal_v1_meta_pools_snapshot_get"];
         put?: never;
@@ -1170,7 +1170,7 @@ export interface paths {
         put?: never;
         /**
          * Assess Lineage Impact
-         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 字段池起点。
+         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 语义字段起点。
          */
         post: operations["assess_lineage_impact_api_v1_governance_lineage_impact_post"];
         delete?: never;
@@ -2851,6 +2851,8 @@ export interface components {
              * @default 0
              */
             llm_latency_ms: number;
+            recall_trace?: components["schemas"]["RecallTracePayload"] | null;
+            execution_trace?: components["schemas"]["ExecutionTrace"] | null;
         };
         /** AuditLogItem */
         AuditLogItem: {
@@ -2957,6 +2959,18 @@ export interface components {
             aggregation_scope?: string | null;
             /** Rls Scope Text */
             rls_scope_text?: string | null;
+            /** Execution Trace */
+            execution_trace?: {
+                [key: string]: unknown;
+            } | null;
+            /** Execution Trace Json */
+            execution_trace_json?: {
+                [key: string]: unknown;
+            } | null;
+            /** Recall Trace */
+            recall_trace?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * AuthUser
@@ -4472,6 +4486,17 @@ export interface components {
              * @default 0
              */
             llm_latency_ms: number;
+            recall_trace?: components["schemas"]["RecallTracePayload"] | null;
+            execution_trace?: components["schemas"]["ExecutionTrace"] | null;
+        };
+        /**
+         * ExecutionTrace
+         * @description Phase 10C：执行轨迹白盒载荷（内置确定性召回轨迹 recall_trace）。
+         */
+        ExecutionTrace: {
+            recall_trace?: components["schemas"]["RecallTracePayload"] | null;
+        } & {
+            [key: string]: unknown;
         };
         /** FavoriteCreateRequest */
         FavoriteCreateRequest: {
@@ -5321,7 +5346,7 @@ export interface components {
         };
         /**
          * LineageNode
-         * @description 血缘图谱节点（物理表 / 数据对象 / 字段池 / 衍生公式池 / 订阅 / 收藏）。
+         * @description 血缘图谱节点（物理表 / 数据对象 / 语义字段 / 衍生公式池 / 订阅 / 收藏）。
          */
         LineageNode: {
             /** Node Id */
@@ -5745,6 +5770,8 @@ export interface components {
             intent_type: string;
             /** Change Notes */
             change_notes?: string[];
+            recall_trace?: components["schemas"]["RecallTracePayload"] | null;
+            execution_trace?: components["schemas"]["ExecutionTrace"] | null;
         };
         /**
          * PromptMode
@@ -6130,6 +6157,165 @@ export interface components {
             created_by?: string | null;
             /** Created At */
             created_at?: string | null;
+        };
+        /** RecallTraceBusinessRule */
+        RecallTraceBusinessRule: {
+            /**
+             * Rule Id
+             * @default
+             */
+            rule_id: string;
+            /**
+             * Rule Name
+             * @default
+             */
+            rule_name: string;
+            /**
+             * Rule Type
+             * @default
+             */
+            rule_type: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** RecallTraceEntity */
+        RecallTraceEntity: {
+            /**
+             * Entity Id
+             * @default
+             */
+            entity_id: string;
+            /**
+             * Entity Name
+             * @default
+             */
+            entity_name: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** RecallTraceField */
+        RecallTraceField: {
+            /**
+             * Pool Id
+             * @default
+             */
+            pool_id: string;
+            /**
+             * Field Name
+             * @default
+             */
+            field_name: string;
+            /**
+             * Entity Name
+             * @default
+             */
+            entity_name: string;
+            /**
+             * Group Name
+             * @default
+             */
+            group_name: string;
+            /**
+             * Field Role
+             * @default DIMENSION
+             */
+            field_role: string;
+            /**
+             * Source Channel
+             * @default BM25_EXACT
+             */
+            source_channel: string;
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** RecallTraceFieldGroup */
+        RecallTraceFieldGroup: {
+            /**
+             * Group Id
+             * @default
+             */
+            group_id: string;
+            /**
+             * Group Name
+             * @default
+             */
+            group_name: string;
+            /**
+             * Entity Name
+             * @default
+             */
+            entity_name: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** RecallTraceFilteredNoise */
+        RecallTraceFilteredNoise: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Samples */
+            samples?: string[];
+        };
+        /** RecallTracePayload */
+        RecallTracePayload: {
+            /** Entities */
+            entities?: components["schemas"]["RecallTraceEntity"][];
+            /** Field Groups */
+            field_groups?: components["schemas"]["RecallTraceFieldGroup"][];
+            /** Fields */
+            fields?: components["schemas"]["RecallTraceField"][];
+            /** Value Groundings */
+            value_groundings?: components["schemas"]["RecallTraceValueGrounding"][];
+            /** Business Rules */
+            business_rules?: components["schemas"]["RecallTraceBusinessRule"][];
+            filtered_noise?: components["schemas"]["RecallTraceFilteredNoise"];
+        };
+        /** RecallTraceValueGrounding */
+        RecallTraceValueGrounding: {
+            /**
+             * Raw Text
+             * @default
+             */
+            raw_text: string;
+            /**
+             * Matched Value
+             * @default
+             */
+            matched_value: string;
+            /**
+             * Field Name
+             * @default
+             */
+            field_name: string;
+            /**
+             * Source
+             * @default MASTER_VALUE
+             */
+            source: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** RerunDslRequest */
         RerunDslRequest: {

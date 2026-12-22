@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Globe, Plus, RefreshCw, Wand2 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelingGuideDrawer from '@/components/ModelingGuideDrawer.vue'
 import DomainWizardModal from '@/components/DomainWizardModal.vue'
 import { api } from '@/api/client'
 import type {
@@ -19,6 +20,8 @@ import type {
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
+
+const guideOpen = ref(false)
 
 const domains = ref<DomainOut[]>([])
 const entities = ref<EntityRecord[]>([])
@@ -240,7 +243,15 @@ onMounted(() => {
         <Plus class="h-3.5 w-3.5" />
         新增业务域
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:text-blue-700"
+        @click="guideOpen = true"
+      >
+        📖 建模指南
+      </button>
     </PageHeader>
+    <ModelingGuideDrawer :open="guideOpen" @close="guideOpen = false" />
 
     <div v-if="domains.length === 0" class="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">
       {{ loading ? '加载中…' : '暂无业务域' }}

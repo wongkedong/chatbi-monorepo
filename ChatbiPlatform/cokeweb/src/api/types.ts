@@ -11,6 +11,15 @@ export type AskResponse = Schemas['AskResponse']
 export type AuditLogItem = Schemas['AuditLogItem']
 export type FeedbackRequest = Schemas['FeedbackRequest']
 export type FeedbackResponse = Schemas['FeedbackResponse']
+/* ----------------------------- Phase 10C：召回白盒轨迹 ----------------------------- */
+export type RecallTraceEntity = Schemas['RecallTraceEntity']
+export type RecallTraceFieldGroup = Schemas['RecallTraceFieldGroup']
+export type RecallTraceField = Schemas['RecallTraceField']
+export type RecallTraceValueGrounding = Schemas['RecallTraceValueGrounding']
+export type RecallTraceBusinessRule = Schemas['RecallTraceBusinessRule']
+export type RecallTraceFilteredNoise = Schemas['RecallTraceFilteredNoise']
+export type RecallTracePayload = Schemas['RecallTracePayload']
+export type ExecutionTrace = Schemas['ExecutionTrace']
 export type DeleteResponse = Schemas['DeleteResponse']
 export type SyncAIResponse = Schemas['SyncAIResponse']
 export type FieldPoolCreate = Schemas['FieldPoolCreate']
@@ -188,6 +197,8 @@ export interface StageEventPayload {
   branch_badge?: string | null
   detail_tags?: string[]
   rewritten_question?: string | null
+  recall_trace?: RecallTracePayload | null
+  execution_trace?: ExecutionTrace | null
   [key: string]: unknown
 }
 
@@ -204,6 +215,7 @@ export interface ExecutionStep {
   branch_badge: string | null
   detail_tags: string[]
   rewritten_question?: string | null
+  recall_trace?: RecallTracePayload | null
   started_at?: number
 }
 

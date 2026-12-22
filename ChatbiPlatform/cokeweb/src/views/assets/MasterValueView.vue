@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, RefreshCw, Tags, X } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelingGuideDrawer from '@/components/ModelingGuideDrawer.vue'
 import { api } from '@/api/client'
 import type {
   DataObjectOut,
@@ -16,6 +17,8 @@ import type {
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
+
+const guideOpen = ref(false)
 
 const sources = ref<MasterValueSourceRecord[]>([])
 const aliases = ref<MasterAliasRecord[]>([])
@@ -513,7 +516,15 @@ async function batchImportAliases(): Promise<void> {
         <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'spin' : ''" />
         刷新
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:text-blue-700"
+        @click="guideOpen = true"
+      >
+        📖 建模指南
+      </button>
     </PageHeader>
+    <ModelingGuideDrawer :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 高基数 ES 同步源 -->
     <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">

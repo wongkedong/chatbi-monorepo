@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight, Layers, Plus, RefreshCw, X } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelingGuideDrawer from '@/components/ModelingGuideDrawer.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import SemanticFieldStudio from '@/components/SemanticFieldStudio.vue'
 import { api } from '@/api/client'
@@ -19,6 +20,8 @@ import type {
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
+
+const guideOpen = ref(false)
 
 type TreeNodeKind = 'all' | 'domain' | 'entity' | 'group' | 'ungrouped'
 
@@ -753,7 +756,15 @@ watch(
         <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'spin' : ''" />
         刷新
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:text-blue-700"
+        @click="guideOpen = true"
+      >
+        📖 建模指南
+      </button>
     </PageHeader>
+    <ModelingGuideDrawer :open="guideOpen" @close="guideOpen = false" />
 
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 shadow-card">
       <div class="flex flex-wrap items-center gap-2 text-xs">

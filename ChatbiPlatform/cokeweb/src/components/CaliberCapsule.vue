@@ -124,6 +124,7 @@ const FORMULA_HINTS: Record<string, string> = {
 }
 
 const editTarget = ref<EditTarget>(null)
+const isExpanded = ref(false)
 const expertOpen = ref(false)
 const expertTab = ref<'classic' | 'evolution'>('classic')
 const draftError = ref('')
@@ -308,6 +309,14 @@ const triggeredRules = computed<TriggeredBusinessRule[]>(() => {
   return list.filter(
     (item): item is TriggeredBusinessRule => Boolean(item) && typeof item === 'object',
   )
+})
+
+const caliberSummary = computed(() => {
+  const entity =
+    String(props.card?.domain_name || '').trim() ||
+    (props.card?.sources?.length ? props.card.sources.join(' / ') : '业务实体')
+  const rulesText = `${triggeredRules.value.length} 条规则`
+  return `${entity} · ${timeChipLabel.value} · ${rulesText}`
 })
 
 const RULE_TYPE_LABELS: Record<string, string> = {
@@ -657,7 +666,27 @@ async function copyText(text: string | null | undefined, label: string): Promise
 </script>
 
 <template>
-  <div class="border-b border-slate-200 bg-white px-4 py-3.5">
+  <div class="border-b border-slate-200 bg-slate-50/70">
+    <button
+      type="button"
+      class="flex w-full items-center justify-between gap-2 px-4 py-2 text-left text-xs text-slate-500 transition hover:bg-slate-100/70"
+      @click="isExpanded = !isExpanded"
+    >
+      <span class="flex min-w-0 items-center gap-1.5">
+        <ClipboardCheck class="h-3.5 w-3.5 shrink-0 text-blue-600" />
+        <span class="truncate">
+          <span class="font-medium text-slate-600">取数口径：</span>{{ caliberSummary }}
+        </span>
+      </span>
+      <span class="inline-flex shrink-0 items-center gap-1 text-[11px] text-slate-400">
+        {{ isExpanded ? '收起说明书' : '展开说明书与条件微调' }}
+        <ChevronDown
+          class="h-3.5 w-3.5 transition-transform"
+          :class="isExpanded ? 'rotate-180' : ''"
+        />
+      </span>
+    </button>
+    <div v-if="isExpanded" class="border-t border-slate-200 bg-white px-4 py-3.5">
     <div class="flex flex-wrap items-center gap-2">
       <span class="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900">
         <ClipboardCheck class="h-4 w-4 text-blue-600" />
@@ -1341,6 +1370,7 @@ async function copyText(text: string | null | undefined, label: string): Promise
           </div>
         </div>
       </div>
+    </div>
     </div>
   </div>
 </template>

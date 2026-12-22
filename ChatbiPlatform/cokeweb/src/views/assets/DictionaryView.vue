@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowLeftRight, BookOpen, Plus, RefreshCw, X } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelingGuideDrawer from '@/components/ModelingGuideDrawer.vue'
 import { api } from '@/api/client'
 import type {
   DataObjectOut,
@@ -13,6 +14,8 @@ import type {
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
+
+const guideOpen = ref(false)
 
 const dictionaries = ref<DictionaryRecord[]>([])
 const datasources = ref<DatasourceOut[]>([])
@@ -423,7 +426,15 @@ function directionLabel(direction?: string): string {
         <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'spin' : ''" />
         刷新
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:text-blue-700"
+        @click="guideOpen = true"
+      >
+        📖 建模指南
+      </button>
     </PageHeader>
+    <ModelingGuideDrawer :open="guideOpen" @close="guideOpen = false" />
 
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
       <!-- 左侧字典列表 -->

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, RefreshCw, ScrollText } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import ModelingGuideDrawer from '@/components/ModelingGuideDrawer.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import { api } from '@/api/client'
 import type {
@@ -14,6 +15,8 @@ import type {
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
+
+const guideOpen = ref(false)
 
 type RuleType = 'NAMED_FILTER' | 'DEFAULT_SCOPE' | 'TERM_CONVENTION'
 
@@ -320,7 +323,15 @@ onMounted(() => {
         <Plus class="h-3.5 w-3.5" />
         新增业务规则
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition hover:text-blue-700"
+        @click="guideOpen = true"
+      >
+        📖 建模指南
+      </button>
     </PageHeader>
+    <ModelingGuideDrawer :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 三类规则 Tab 切换 -->
     <div class="inline-flex max-w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">

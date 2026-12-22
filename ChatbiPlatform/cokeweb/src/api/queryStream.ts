@@ -5,6 +5,8 @@ import type {
   ChartSpec,
   DegradedPoolInfo,
   ExecutionStep,
+  ExecutionTrace,
+  RecallTracePayload,
   RoleClarifyOption,
   StageEventPayload,
   StreamSummaryChunkPayload,
@@ -72,6 +74,7 @@ export function createInitialExecutionSteps(): ExecutionStep[] {
     branch_badge: null,
     detail_tags: [],
     rewritten_question: null,
+    recall_trace: null,
   }))
 }
 
@@ -106,6 +109,7 @@ export function applyStageEvent(
       branch_badge: null,
       detail_tags: [],
       rewritten_question: null,
+      recall_trace: null,
     }
     steps.push(target)
     steps.sort((a, b) => a.step_index - b.step_index)
@@ -129,6 +133,14 @@ export function applyStageEvent(
   if (payload.rewritten_question !== undefined) {
     const rewritten = String(payload.rewritten_question ?? '').trim()
     if (rewritten) target.rewritten_question = rewritten
+  }
+  const stageRecallTrace =
+    payload.recall_trace ||
+    (payload.execution_trace && typeof payload.execution_trace === 'object'
+      ? payload.execution_trace.recall_trace
+      : null)
+  if (stageRecallTrace && typeof stageRecallTrace === 'object') {
+    target.recall_trace = stageRecallTrace
   }
   if (status === 'running' && !target.started_at) {
     target.started_at = Date.now()
@@ -264,6 +276,8 @@ export interface StreamResultPayload {
   base_fetch_dsl?: Record<string, unknown> | null
   rewritten_question?: string | null
   alternative_interpretations?: AlternativeInterpretation[]
+  recall_trace?: RecallTracePayload | null
+  execution_trace?: ExecutionTrace | null
 }
 
 export interface StreamDonePayload {
