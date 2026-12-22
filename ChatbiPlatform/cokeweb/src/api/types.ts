@@ -374,6 +374,34 @@ export interface RoleClarifyOption {
   [key: string]: unknown
 }
 
+export interface TriggeredBusinessRule {
+  rule_id?: string
+  rule_name?: string
+  rule_type?: string
+  type_label?: string
+  rule_prompt_text?: string
+  filter_expr_json?: Record<string, unknown>
+  matched_term?: string | null
+  trigger_reason?: string | null
+  entity_id?: string | null
+  domain_id?: string | null
+  [key: string]: unknown
+}
+
+export type JoinStrategy =
+  | 'SMART_0_JOIN'
+  | 'ANCHOR_JOIN'
+  | 'MULTI_ENTITY_JOIN'
+  | string
+
+export interface RuleEnforcementInfo {
+  injected_filters?: Array<Record<string, unknown>>
+  existing_rule_filters?: Array<Record<string, unknown>>
+  injected_time_range?: Record<string, unknown> | null
+  default_time_range?: Record<string, unknown> | null
+  [key: string]: unknown
+}
+
 export interface CaliberCard {
   sources?: string[]
   source_object_ids?: string[]
@@ -395,9 +423,26 @@ export interface CaliberCard {
   join_explanations?: JoinExplanation[]
   entity_paths?: EntityPath[]
   value_grounding?: ValueGroundingResult | null
+  triggered_rules?: TriggeredBusinessRule[]
+  join_strategy?: JoinStrategy
+  join_strategy_reason?: string | null
+  rule_enforcements?: RuleEnforcementInfo | null
   datasource_id?: string
   datasource_name?: string
   dialect?: string
+  [key: string]: unknown
+}
+
+export interface RagMatchedFieldGroup {
+  group_id?: string
+  group_name?: string
+  entity_id?: string | null
+  trigger_keywords?: string[]
+  pool_ids?: string[]
+  pool_names?: string[]
+  matched_term?: string | null
+  trigger_reason?: string | null
+  description?: string
   [key: string]: unknown
 }
 
@@ -632,7 +677,12 @@ export type RagEvalRunOut = Schemas['RagEvalRunOut']
 export type RagEvalRunDetailOut = Schemas['RagEvalRunDetailOut']
 export type RagEvalRunListResponse = Schemas['RagEvalRunListResponse']
 export type RagDebugRecallRequest = Schemas['RagDebugRecallRequest']
-export type RagDebugRecallResponse = Schemas['RagDebugRecallResponse']
+export type RagDebugRecallResponse = Schemas['RagDebugRecallResponse'] & {
+  matched_domains?: Array<Record<string, unknown>>
+  triggered_rules?: TriggeredBusinessRule[]
+  matched_field_groups?: RagMatchedFieldGroup[]
+  filtered_noise_count?: number
+}
 
 export interface RagTripletExportParams {
   version_id?: string

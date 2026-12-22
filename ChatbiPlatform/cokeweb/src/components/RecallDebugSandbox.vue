@@ -4,7 +4,9 @@ import { GitBranch, Search, Sparkles } from 'lucide-vue-next'
 import { api } from '@/api/client'
 import type {
   RagDebugRecallResponse,
+  RagMatchedFieldGroup,
   RagVersionOut,
+  TriggeredBusinessRule,
   ValueGroundingResult,
 } from '@/api/types'
 import { showToast } from '@/composables/useToast'
@@ -384,6 +386,91 @@ const hasGroundingDiagnosis = computed(
   () => dictGroundingView.value.length > 0 || masterGroundingView.value.length > 0,
 )
 
+interface FieldGroupView {
+  key: string
+  groupId: string
+  groupName: string
+  entityId: string
+  matchedTerm: string
+  fields: Array<{ poolId: string; poolName: string }>
+}
+
+const matchedFieldGroups = computed<RagMatchedFieldGroup[]>(() => {
+  const list = result.value?.matched_field_groups
+  if (!Array.isArray(list)) return []
+  return list.filter(
+    (item): item is RagMatchedFieldGroup => Boolean(item) && typeof item === 'object',
+  )
+})
+
+const triggeredRules = computed<TriggeredBusinessRule[]>(() => {
+  const list = result.value?.triggered_rules
+  if (!Array.isArray(list)) return []
+  return list.filter(
+    (item): item is TriggeredBusinessRule => Boolean(item) && typeof item === 'object',
+  )
+})
+
+const filteredNoiseCount = computed(() =>
+  Math.max(0, Math.trunc(toNumber(result.value?.filtered_noise_count, 0))),
+)
+
+const fieldGroupView = computed<FieldGroupView[]>(() =>
+  matchedFieldGroups.value.map((group, index) => {
+    const poolIds = Array.isArray(group.pool_ids)
+      ? group.pool_ids.map((item) => text(item)).filter(Boolean)
+      : []
+    const poolNames = Array.isArray(group.pool_names)
+      ? group.pool_names.map((item) => text(item)).filter(Boolean)
+      : []
+    const fields = (poolIds.length ? poolIds : poolNames).map((poolId, fieldIndex) => ({
+      poolId,
+      poolName: poolNames[fieldIndex] || POOL_LABELS_BY_ID[poolId] || poolId,
+    }))
+    return {
+      key: `${text(group.group_id) || 'group'}-${index}`,
+      groupId: text(group.group_id),
+      groupName: text(group.group_name) || text(group.group_id) || '未命名分组',
+      entityId: text(group.entity_id),
+      matchedTerm: text(group.matched_term),
+      fields,
+    }
+  }),
+)
+
+const POOL_LABELS_BY_ID: Record<string, string> = {
+  pool_prod_code: '产品代码',
+  pool_prod_name: '产品名称',
+  pool_prod_type: '产品类型',
+  pool_prod_status: '产品状态',
+  pool_holding_share: '持仓份额',
+  pool_trade_date: '交易日期',
+  pool_nav: '单位净值',
+  pool_aum: '资产规模',
+  pool_return_1m: '近1月收益率',
+  pool_return_ytd: '今年以来收益率',
+  pool_max_drawdown: '最大回撤',
+  pool_volatility: '年化波动率',
+}
+
+const RULE_TYPE_LABELS: Record<string, string> = {
+  NAMED_FILTER: '命名筛选',
+  DEFAULT_SCOPE: '默认口径',
+  TERM_CONVENTION: '术语口径',
+}
+
+function ruleTypeLabel(rule: TriggeredBusinessRule): string {
+  const type = String(rule.rule_type || '').toUpperCase()
+  return RULE_TYPE_LABELS[type] || text(rule.type_label) || type || '业务规则'
+}
+
+function ruleBadgeClass(rule: TriggeredBusinessRule): string {
+  const type = String(rule.rule_type || '').toUpperCase()
+  if (type === 'NAMED_FILTER') return 'border-blue-200 bg-blue-50 text-blue-700'
+  if (type === 'DEFAULT_SCOPE') return 'border-violet-200 bg-violet-50 text-violet-700'
+  return 'border-teal-200 bg-teal-50 text-teal-700'
+}
+
 onMounted(() => {
   void loadVersionsIfNeeded()
 })
@@ -473,6 +560,129 @@ onMounted(() => {
         <span class="ml-auto text-[11px] text-slate-400">
           BM25 {{ bm25View.length }} · 向量 {{ vectorView.length }} · 实体值 {{ valueView.length }} · 最终 {{ finalView.length }}
         </span>
+      </div>
+
+      <!-- Phase 10B：干净四件套预览 -->
+      <div class="rounded-2xl border border-amber-200 bg-amber-50/30 p-4 shadow-sm">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-semibold text-slate-800">干净四件套预览</span>
+            <span class="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+              实体 + 关系 + 字段分组 + 业务规则
+            </span>
+          </div>
+          <span class="text-[11px] text-slate-500">主题分组召回 / 业务口径命中 / 噪声列硬隔离</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          <div class="rounded-xl border border-sky-100 bg-white p-3">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-sky-800">命中字段分组（Aspect）</span>
+              <span class="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                {{ fieldGroupView.length }} 组
+              </span>
+            </div>
+            <div
+              v-if="!fieldGroupView.length"
+              class="rounded-lg border border-dashed border-sky-200 p-4 text-center text-[11px] text-slate-400"
+            >
+              本次问句未命中字段分组主题词
+            </div>
+            <ul v-else class="space-y-2">
+              <li
+                v-for="group in fieldGroupView"
+                :key="group.key"
+                class="rounded-lg border border-sky-100 bg-sky-50/50 px-2.5 py-2"
+              >
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-xs font-semibold text-slate-800">{{ group.groupName }}</span>
+                  <span v-if="group.groupId" class="font-mono text-[10px] text-slate-400">
+                    {{ group.groupId }}
+                  </span>
+                  <span
+                    v-if="group.matchedTerm"
+                    class="rounded-full border border-sky-200 bg-white px-1.5 py-0.5 text-[10px] text-sky-700"
+                  >
+                    命中词：{{ group.matchedTerm }}
+                  </span>
+                </div>
+                <div v-if="group.fields.length" class="mt-1.5 flex flex-wrap gap-1">
+                  <span
+                    v-for="field in group.fields"
+                    :key="field.poolId"
+                    class="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700"
+                    :title="field.poolId"
+                  >
+                    {{ field.poolName }}
+                    <span class="font-mono text-[9px] text-slate-400">{{ field.poolId }}</span>
+                  </span>
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="rounded-xl border border-violet-100 bg-white p-3">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-violet-800">命中业务口径规则</span>
+              <span class="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+                {{ triggeredRules.length }} 条
+              </span>
+            </div>
+            <div
+              v-if="!triggeredRules.length"
+              class="rounded-lg border border-dashed border-violet-200 p-4 text-center text-[11px] text-slate-400"
+            >
+              本次问句未触发业务口径与规则
+            </div>
+            <ul v-else class="space-y-2">
+              <li
+                v-for="(rule, index) in triggeredRules"
+                :key="`recall-rule-${rule.rule_id || index}`"
+                class="rounded-lg border border-violet-100 bg-violet-50/40 px-2.5 py-2"
+              >
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span
+                    class="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
+                    :class="ruleBadgeClass(rule)"
+                  >
+                    {{ rule.rule_type || 'RULE' }} · {{ ruleTypeLabel(rule) }}
+                  </span>
+                  <span class="text-xs font-semibold text-slate-800">
+                    {{ rule.rule_name || rule.rule_id || '未命名规则' }}
+                  </span>
+                </div>
+                <p
+                  v-if="rule.rule_prompt_text"
+                  class="mt-1 text-[11px] leading-relaxed text-slate-600"
+                >
+                  {{ rule.rule_prompt_text }}
+                </p>
+              </li>
+            </ul>
+          </div>
+
+          <div class="rounded-xl border border-emerald-100 bg-white p-3">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-emerald-800">噪声隔离统计</span>
+              <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                已过滤 {{ filteredNoiseCount }} 列
+              </span>
+            </div>
+            <div class="rounded-lg border border-emerald-100 bg-emerald-50/50 px-3 py-3">
+              <div class="flex items-baseline gap-1.5">
+                <span class="text-2xl font-bold tabular-nums text-emerald-700">
+                  {{ filteredNoiseCount }}
+                </span>
+                <span class="text-xs font-medium text-emerald-800">
+                  个 ai_visible=false / JOIN_ONLY 噪声列已隔离
+                </span>
+              </div>
+              <p class="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                噪声列在 BM25 / 向量召回与候选组装阶段被硬过滤，绝不进入召回结果与 LLM Prompt，确保模型只看到唯一业务主键（如产品代码），无重名外键干扰。
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Phase 7B：值级锚定与实体连通诊断 -->

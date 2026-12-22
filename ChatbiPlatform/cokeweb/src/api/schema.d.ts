@@ -130,7 +130,7 @@ export interface paths {
         };
         /**
          * Suggest Terms
-         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式语义字段。
+         * @description 输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式字段池。
          */
         get: operations["suggest_terms_api_v1_query_suggest_terms_get"];
         put?: never;
@@ -840,7 +840,7 @@ export interface paths {
         };
         /**
          * Get Pools Snapshot
-         * @description 返回所有 ACTIVE 语义字段精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
+         * @description 返回所有 ACTIVE 字段池精简列表，供 cokeai 内存索引热同步（旧契约兼容）。
          */
         get: operations["get_pools_snapshot_internal_v1_meta_pools_snapshot_get"];
         put?: never;
@@ -1170,7 +1170,7 @@ export interface paths {
         put?: never;
         /**
          * Assess Lineage Impact
-         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 语义字段起点。
+         * @description 变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 字段池起点。
          */
         post: operations["assess_lineage_impact_api_v1_governance_lineage_impact_post"];
         delete?: never;
@@ -5321,7 +5321,7 @@ export interface components {
         };
         /**
          * LineageNode
-         * @description 血缘图谱节点（物理表 / 数据对象 / 语义字段 / 衍生公式池 / 订阅 / 收藏）。
+         * @description 血缘图谱节点（物理表 / 数据对象 / 字段池 / 衍生公式池 / 订阅 / 收藏）。
          */
         LineageNode: {
             /** Node Id */
@@ -5831,6 +5831,23 @@ export interface components {
             value_grounding?: {
                 [key: string]: unknown;
             };
+            /** Matched Domains */
+            matched_domains?: {
+                [key: string]: unknown;
+            }[];
+            /** Triggered Rules */
+            triggered_rules?: {
+                [key: string]: unknown;
+            }[];
+            /** Matched Field Groups */
+            matched_field_groups?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Filtered Noise Count
+             * @default 0
+             */
+            filtered_noise_count: number;
             /** Params */
             params?: {
                 [key: string]: unknown;

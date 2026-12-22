@@ -243,6 +243,10 @@ class RagDebugRecallResponse(BaseModel):
     final_results: list[dict[str, Any]] = Field(default_factory=list)
     recommended_pools: list[dict[str, Any]] = Field(default_factory=list)
     value_grounding: dict[str, Any] = Field(default_factory=dict)
+    matched_domains: list[dict[str, Any]] = Field(default_factory=list)
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
+    filtered_noise_count: int = 0
     params: dict[str, Any] = Field(default_factory=dict)
     total_ms: float = 0.0
 

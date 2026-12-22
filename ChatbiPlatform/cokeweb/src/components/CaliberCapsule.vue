@@ -17,6 +17,7 @@ import type {
   EntityPath,
   ExecutionStep,
   MasterMatch,
+  TriggeredBusinessRule,
   ValueGroundingResult,
 } from '@/api/types'
 import { showToast } from '@/composables/useToast'
@@ -299,6 +300,66 @@ const joinExplanations = computed(() => {
   const list = props.card?.join_explanations
   if (!Array.isArray(list)) return []
   return list.filter((item) => item && typeof item.human_text === 'string' && item.human_text.trim())
+})
+
+const triggeredRules = computed<TriggeredBusinessRule[]>(() => {
+  const list = props.card?.triggered_rules
+  if (!Array.isArray(list)) return []
+  return list.filter(
+    (item): item is TriggeredBusinessRule => Boolean(item) && typeof item === 'object',
+  )
+})
+
+const RULE_TYPE_LABELS: Record<string, string> = {
+  NAMED_FILTER: '命名筛选',
+  DEFAULT_SCOPE: '默认口径',
+  TERM_CONVENTION: '术语口径',
+}
+
+function ruleTypeLabel(rule: TriggeredBusinessRule): string {
+  const type = String(rule.rule_type || '').toUpperCase()
+  return RULE_TYPE_LABELS[type] || String(rule.type_label || '') || type || '业务口径'
+}
+
+function ruleBadgeClass(rule: TriggeredBusinessRule): string {
+  const type = String(rule.rule_type || '').toUpperCase()
+  if (type === 'NAMED_FILTER') {
+    return 'border-blue-200 bg-blue-50 text-blue-700'
+  }
+  if (type === 'DEFAULT_SCOPE') {
+    return 'border-violet-200 bg-violet-50 text-violet-700'
+  }
+  return 'border-teal-200 bg-teal-50 text-teal-700'
+}
+
+const joinStrategy = computed<string>(() => {
+  const raw = String(props.card?.join_strategy || '').trim().toUpperCase()
+  if (raw === 'SMART_0_JOIN' || raw === 'ANCHOR_JOIN' || raw === 'MULTI_ENTITY_JOIN') {
+    return raw
+  }
+  return props.card?.is_downgraded ? 'SMART_0_JOIN' : 'ANCHOR_JOIN'
+})
+
+const joinStrategyLabel = computed(() => {
+  if (joinStrategy.value === 'SMART_0_JOIN') return '智能 0-JOIN（单表直查）'
+  if (joinStrategy.value === 'MULTI_ENTITY_JOIN') return '跨实体安全关联'
+  return '主表 Anchor 锚定关联'
+})
+
+const joinStrategyBadgeClass = computed(() =>
+  joinStrategy.value === 'SMART_0_JOIN'
+    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    : joinStrategy.value === 'MULTI_ENTITY_JOIN'
+      ? 'border-sky-200 bg-sky-50 text-sky-700'
+      : 'border-indigo-200 bg-indigo-50 text-indigo-700',
+)
+
+const joinStrategyReason = computed(() => {
+  const reason = String(props.card?.join_strategy_reason || '').trim()
+  if (reason) return reason
+  return joinStrategy.value === 'SMART_0_JOIN'
+    ? '已启用智能单表优化，免除主表冗余关联'
+    : '已自动锚定主表并应用安全关联'
 })
 
 const entityPaths = computed<EntityPath[]>(() => {
@@ -765,6 +826,40 @@ async function copyText(text: string | null | undefined, label: string): Promise
       </div>
     </div>
 
+    <!-- Phase 10B：生效的业务口径与规则 -->
+    <div
+      v-if="triggeredRules.length"
+      class="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2.5"
+    >
+      <div class="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-amber-900">
+        <span class="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        生效的业务口径与规则
+        <span class="text-[11px] font-normal text-amber-600">
+          共 {{ triggeredRules.length }} 条业务口径已自动套用
+        </span>
+      </div>
+      <div class="mt-1.5 flex flex-wrap gap-1.5">
+        <span
+          v-for="(rule, idx) in triggeredRules"
+          :key="`triggered-rule-${rule.rule_id || idx}`"
+          class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+          :class="ruleBadgeClass(rule)"
+          :title="rule.rule_prompt_text || rule.rule_name || ''"
+        >
+          {{ ruleTypeLabel(rule) }}：{{ rule.rule_name || rule.rule_id || '未命名规则' }}
+        </span>
+      </div>
+      <ul v-if="triggeredRules.some((rule) => rule.rule_prompt_text)" class="mt-1.5 space-y-1">
+        <li
+          v-for="(rule, idx) in triggeredRules.filter((item) => item.rule_prompt_text)"
+          :key="`triggered-rule-text-${rule.rule_id || idx}`"
+          class="text-[11px] leading-relaxed text-amber-800/80"
+        >
+          <span class="font-medium">{{ rule.rule_name || rule.rule_id }}：</span>{{ rule.rule_prompt_text }}
+        </li>
+      </ul>
+    </div>
+
     <!-- Phase 7B：实体关联路径白盒 -->
     <div
       v-if="entityPaths.length"
@@ -1083,6 +1178,21 @@ async function copyText(text: string | null | undefined, label: string): Promise
               引擎 {{ props.engineMode || 'DSL' }} · 投票 {{ props.scVotes || 1 }}x
             </span>
           </div>
+        </div>
+
+        <div
+          class="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2"
+        >
+          <span class="text-[11px] font-semibold text-slate-500">关联优化策略</span>
+          <span
+            class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+            :class="joinStrategyBadgeClass"
+          >
+            {{ joinStrategyLabel }}
+          </span>
+          <span class="text-[11px] leading-relaxed text-slate-500">
+            {{ joinStrategyReason }}
+          </span>
         </div>
 
         <div
