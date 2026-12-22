@@ -70,6 +70,44 @@ _VAGUE_KEYWORDS = (
 
 # 需要按合计口径聚合的可加性元数据取值（全部来自字段池元数据，不写死业务指标）
 _ADDITIVE_VALUES = {"ADDITIVE", "SEMI_ADDITIVE_LAST", "SEMI_ADDITIVE_AVG"}
+# 明确表达“按日/逐日”时间序列诉求的问句线索
+_TIME_SERIES_CUES = (
+    "变化情况",
+    "变化趋势",
+    "变化明细",
+    "趋势",
+    "走势",
+    "每日",
+    "每天",
+    "逐日",
+    "按天",
+    "按日",
+    "各交易日",
+    "每个交易日",
+    "日度",
+    "时间序列",
+    "时序",
+    "随时间",
+)
+_COMPARISON_CHANGE_CUES = (
+    "较上一交易日变化",
+    "较上一交易日",
+    "较前一日变化",
+    "较前一日",
+    "较昨日变化",
+    "较昨日",
+    "日环比变化",
+    "日环比",
+    "环比变化",
+    "环比",
+    "同比变化",
+    "同比",
+)
+_DATE_PART = r"(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)"
+_EXPLICIT_DATE_RANGE_RE = re.compile(
+    rf"({_DATE_PART})\s*[号日]?\s*(?:到|至|~|～|—|–|-)\s*({_DATE_PART})\s*[号日]?"
+)
+_SINGLE_DATE_RE = re.compile(rf"(?<!\d)(\d{{4}}-\d{{1,2}}-\d{{1,2}})(?!\d)")
 # 数值比较词 -> DSL CompareOp
 _NUMERIC_COMPARATORS: tuple[tuple[str, str], ...] = (
     ("GTE", r"(?:大于等于|大于或等于|不少于|不低于|>=|≥)"),
@@ -287,7 +325,10 @@ def build_system_prompt(
         "13. 移动平均/滚动窗口（如“近 5 个交易日移动平均”）：在 rolling 中输出 [{pool_id, agg:\"AVG\", "
         "window_size:5, unit:\"TRADING_DAY\", alias:\"近5交易日均值\"}]。\n"
         "14. 波动率/标准差归因等无法用单条 SQL 表达的复杂分析：返回 status=\"COMPLEX_ANALYSIS\"，"
-        "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n\n"
+        "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n"
+        "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴字段池（是否时间轴=true，agg=\"NONE\"），"
+        "多日区间必须完整保留起止日期（如 2026-12-07 到 2026-12-18），不得收窄为单日，"
+        "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n\n"
         f"【命中业务域与领域口径】\n{domain_section}\n\n"
         f"【候选字段池清单】\n{candidate_text}\n"
         f"{grounding_section}\n"
@@ -637,6 +678,61 @@ def _find_time_pool(catalog: dict[str, dict[str, Any]]) -> str | None:
     return "pool_trade_date" if "pool_trade_date" in catalog else None
 
 
+def _extract_explicit_date_range(question: str) -> tuple[str, str] | None:
+    """提取问句中的显式日期区间，兼容“2026-12-07号到2026-12-18号”等写法。"""
+    match = _EXPLICIT_DATE_RANGE_RE.search(str(question or ""))
+    if match is None:
+        return None
+    try:
+        start = date.fromisoformat(match.group(1)).isoformat()
+        end = date.fromisoformat(match.group(2)).isoformat()
+    except ValueError:
+        return None
+    if start > end:
+        return None
+    return start, end
+
+
+def _is_time_series_question(question: str) -> bool:
+    """判断问句是否要求按日/逐日展示变化趋势（排除同比/环比等对比词）。"""
+    q = str(question or "")
+    if any(cue in q for cue in _TIME_SERIES_CUES):
+        return True
+    stripped = q
+    for cue in _COMPARISON_CHANGE_CUES:
+        stripped = stripped.replace(cue, "")
+    return "变化" in stripped
+
+
+def _time_range_is_multi_day(time_range: Any) -> bool:
+    """判断时间范围是否覆盖多个自然日/交易日。"""
+    if time_range is None:
+        return False
+    if hasattr(time_range, "model_dump"):
+        data = time_range.model_dump(mode="json")
+    elif isinstance(time_range, dict):
+        data = time_range
+    else:
+        return False
+    range_type = str(data.get("type") or "").upper()
+    if range_type == "ABSOLUTE":
+        start = str(data.get("start_date") or "")
+        end = str(data.get("end_date") or "")
+        return bool(start and end and start < end)
+    if range_type == "RELATIVE":
+        try:
+            value = int(data.get("relative_value") or 0)
+        except (TypeError, ValueError):
+            return False
+        unit = str(data.get("relative_unit") or "").upper()
+        if unit in {"DAY", "TRADING_DAY"} and value <= 1:
+            return False
+        return value > 0
+    if range_type == "YTD":
+        return True
+    return False
+
+
 def _build_time_range(
     question: str, catalog: dict[str, dict[str, Any]]
 ) -> dict[str, Any] | None:
@@ -644,25 +740,18 @@ def _build_time_range(
     if time_pool_id is None:
         return None
 
-    # 绝对日期区间，例如 2026-12-01 到 2026-12-18
-    abs_match = re.search(
-        r"(\d{4}-\d{1,2}-\d{1,2})\s*(?:到|至|~|—)\s*(\d{4}-\d{1,2}-\d{1,2})",
-        question,
-    )
-    if abs_match:
-        try:
-            start = date.fromisoformat(abs_match.group(1)).isoformat()
-            end = date.fromisoformat(abs_match.group(2)).isoformat()
-            return {
-                "time_pool_id": time_pool_id,
-                "type": "ABSOLUTE",
-                "relative_unit": None,
-                "relative_value": None,
-                "start_date": start,
-                "end_date": end,
-            }
-        except ValueError:
-            pass
+    # 绝对日期区间，例如 2026-12-01 到 2026-12-18 / 2026-12-07号到2026-12-18号
+    explicit_range = _extract_explicit_date_range(question)
+    if explicit_range is not None:
+        start, end = explicit_range
+        return {
+            "time_pool_id": time_pool_id,
+            "type": "ABSOLUTE",
+            "relative_unit": None,
+            "relative_value": None,
+            "start_date": start,
+            "end_date": end,
+        }
 
     # 相对时间：近 N 个交易日 / 近 N 天 / 近 N 个月
     rel_trading = re.search(r"近\s*(\d+)\s*个?\s*交易日", question)
@@ -697,9 +786,7 @@ def _build_time_range(
         }
 
     # 单个绝对日期，例如 2026-12-19（周六等非交易日查询会返回 0 行供诊断归因）
-    single_date = re.search(
-        r"(?<!\d)(\d{4}-\d{1,2}-\d{1,2})(?!\d)", question
-    )
+    single_date = _SINGLE_DATE_RE.search(question)
     if single_date:
         try:
             year, month, day = (int(part) for part in single_date.group(1).split("-"))
@@ -741,6 +828,140 @@ def _choose_agg(question: str, pool: dict[str, Any]) -> str:
     if str(pool.get("additivity") or "").upper() in _ADDITIVE_VALUES:
         return "SUM"
     return "NONE"
+
+
+def _apply_time_series_guard(
+    dsl: QueryDSL,
+    question: str,
+    catalog: dict[str, dict[str, Any]] | None,
+) -> QueryDSL:
+    """确定性纠偏：显式区间回填 + 时间序列问句强制输出逐日时间轴与升序。
+
+    - 修复模型把显式多日区间误收窄为单日的问题；
+    - 修复“变化/趋势/每日”类问句缺少时间轴列，导致半可加指标被编译器期末收敛为单值。
+    """
+    if not isinstance(dsl, QueryDSL) or dsl.status != "READY" or not dsl.select:
+        return dsl
+    catalog = catalog or {}
+    payload = dsl.model_dump(mode="json")
+    changed = False
+
+    explicit_range = _extract_explicit_date_range(question)
+    if explicit_range is not None:
+        start, end = explicit_range
+        time_range = payload.get("time_range")
+        if isinstance(time_range, dict):
+            if (
+                str(time_range.get("type") or "") != "ABSOLUTE"
+                or str(time_range.get("start_date") or "") != start
+                or str(time_range.get("end_date") or "") != end
+            ):
+                time_range["type"] = "ABSOLUTE"
+                time_range["relative_unit"] = None
+                time_range["relative_value"] = None
+                time_range["start_date"] = start
+                time_range["end_date"] = end
+                changed = True
+        else:
+            fallback_time_pool = _find_time_pool(catalog)
+            if fallback_time_pool:
+                payload["time_range"] = {
+                    "time_pool_id": fallback_time_pool,
+                    "type": "ABSOLUTE",
+                    "relative_unit": None,
+                    "relative_value": None,
+                    "start_date": start,
+                    "end_date": end,
+                }
+                changed = True
+
+    if not _is_time_series_question(question):
+        return QueryDSL.model_validate(payload) if changed else dsl
+    if not _time_range_is_multi_day(payload.get("time_range")):
+        return QueryDSL.model_validate(payload) if changed else dsl
+
+    time_range = payload.get("time_range") or {}
+    time_pool_id = str(time_range.get("time_pool_id") or "") or (
+        _find_time_pool(catalog) or ""
+    )
+    time_pool = catalog.get(time_pool_id) or recall_service.get_catalog().get(time_pool_id)
+    if not time_pool_id or not time_pool or not bool(time_pool.get("is_time_axis")):
+        return QueryDSL.model_validate(payload) if changed else dsl
+
+    select_items = list(payload.get("select") or [])
+    time_index = next(
+        (
+            idx
+            for idx, item in enumerate(select_items)
+            if isinstance(item, dict) and str(item.get("pool_id") or "") == time_pool_id
+        ),
+        None,
+    )
+    if time_index is None:
+        select_items.insert(
+            0,
+            {
+                "pool_id": time_pool_id,
+                "agg": "NONE",
+                "alias": str(time_pool.get("pool_name") or time_pool_id),
+            },
+        )
+        changed = True
+    elif str(select_items[time_index].get("agg") or "NONE").upper() != "NONE":
+        select_items[time_index]["agg"] = "NONE"
+        changed = True
+
+    # 时间序列中度量列必须保留每日口径聚合（如 SUM），避免退化为非聚合分组键
+    for item in select_items:
+        if not isinstance(item, dict):
+            continue
+        item_pool_id = str(item.get("pool_id") or "")
+        if item_pool_id == time_pool_id:
+            continue
+        if str(item.get("agg") or "NONE").upper() != "NONE":
+            continue
+        item_pool = catalog.get(item_pool_id) or {}
+        if not item_pool:
+            continue
+        if str(item_pool.get("pool_kind") or "BASE").upper() == "FORMULA":
+            continue
+        if str(item_pool.get("data_type") or "").upper() != "NUMBER":
+            continue
+        default_agg = _choose_agg(question, item_pool)
+        if default_agg and default_agg != "NONE":
+            item["agg"] = default_agg
+            changed = True
+    payload["select"] = select_items
+
+    order_by = [
+        item
+        for item in (payload.get("order_by") or [])
+        if isinstance(item, dict)
+    ]
+    time_order_index = next(
+        (
+            idx
+            for idx, item in enumerate(order_by)
+            if str(item.get("pool_id") or "") == time_pool_id
+        ),
+        None,
+    )
+    if time_order_index is None:
+        order_by.insert(
+            0,
+            {"pool_id": time_pool_id, "agg": "NONE", "direction": "ASC"},
+        )
+        changed = True
+    elif str(order_by[time_order_index].get("direction") or "").upper() != "ASC":
+        has_desc_cue = any(
+            cue in str(question or "")
+            for cue in ("降序", "从高到低", "倒序", "逆序")
+        )
+        if not has_desc_cue:
+            order_by[time_order_index]["direction"] = "ASC"
+            changed = True
+    payload["order_by"] = order_by
+    return QueryDSL.model_validate(payload) if changed else dsl
 
 
 def _parse_numeric_value(raw_number: str, unit: str | None) -> int | float:
@@ -1534,7 +1755,7 @@ def _parse_dsl_mock(
     }
     if window_rank_payload is not None:
         payload["window_rank"] = window_rank_payload
-    return QueryDSL(**payload)
+    return _apply_time_series_guard(QueryDSL(**payload), q, catalog)
 
 
 # ---------------------------------------------------------------------------
@@ -2939,6 +3160,11 @@ async def parse_dsl_with_intent(
             sc_votes=effective_votes,
             telemetry_out=telemetry_override,
         )
+    result.dsl = _apply_time_series_guard(
+        result.dsl,
+        effective_q,
+        _catalog_for_turn(recalled_pools, previous_payload),
+    )
     _finalize_turn_result(result, rewritten_q, recalled_pools, previous_payload)
     if effective_engine == "S2SQL" and result.dsl.status == "READY":
         prompt_payload = s2sql_prompt_builder.build_s2sql_prompt(

@@ -207,7 +207,10 @@ def _build_full_system_prompt(
         "13. 移动平均/滚动窗口（如“近 5 个交易日移动平均”）：在 rolling 中输出 [{pool_id, agg:\"AVG\", "
         "window_size:5, unit:\"TRADING_DAY\", alias:\"近5交易日均值\"}]。\n"
         "14. 波动率/标准差归因等无法用单条 SQL 表达的复杂分析：返回 status=\"COMPLEX_ANALYSIS\"，"
-        "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n\n"
+        "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n"
+        "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴字段池（是否时间轴=true，agg=\"NONE\"），"
+        "多日区间必须完整保留起止日期（如 2026-12-07 到 2026-12-18），不得收窄为单日，"
+        "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n\n"
         f"【命中业务域与领域口径】\n{domain_section}\n\n"
         f"【候选字段池清单】\n{candidate_text}\n"
         f"{relation_section}{grounding_section}\n\n"
@@ -253,6 +256,7 @@ def _build_compact_system_prompt(
         "金融问数语义解析器：仅输出符合动态Schema的QueryDSL JSON，禁止SQL与解释。",
         "规则：pool_id仅用候选；无group_by；filters.value为数组；枚举填业务名；"
         "时间LATEST/RELATIVE/YTD/ABSOLUTE；公式池直接引用不再聚合；"
+        "逐日/趋势/变化类多日问句select必须含时间轴池(agg NONE)且order_by按时间轴升序，保留完整起止日期；"
         "模糊NEED_CLARIFICATION；超范围OUT_OF_SCOPE；复合分析COMPLEX_ANALYSIS+analysis_plan。",
     ]
     domain_lines = _domain_lines(domains)

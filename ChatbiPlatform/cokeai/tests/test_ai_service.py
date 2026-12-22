@@ -444,6 +444,69 @@ def test_05_mock_dsl_details_for_enum_top3_and_relative_time() -> None:
     assert out_of_scope.status == "OUT_OF_SCOPE"
 
 
+def test_05b_time_series_question_keeps_date_range_and_adds_daily_axis() -> None:
+    question = "查询一下Y001产品，2026-12-07号到2026-12-18号的资产规模变化情况？"
+    pools = [
+        pool
+        for pool in SNAPSHOT
+        if pool["pool_id"]
+        in {"pool_prod_code", "pool_prod_name", "pool_aum", "pool_trade_date"}
+    ]
+    dsl = llm_service._parse_dsl_mock(question, pools)
+    assert dsl.status == "READY"
+    assert dsl.time_range is not None
+    assert dsl.time_range.type == "ABSOLUTE"
+    assert dsl.time_range.start_date == "2026-12-07"
+    assert dsl.time_range.end_date == "2026-12-18"
+    assert [(item.pool_id, item.agg) for item in dsl.select] == [
+        ("pool_trade_date", "NONE"),
+        ("pool_aum", "SUM"),
+    ]
+    assert [item.model_dump(mode="json") for item in dsl.order_by] == [
+        {"pool_id": "pool_trade_date", "agg": "NONE", "direction": "ASC"}
+    ]
+
+
+def test_05c_time_series_guard_repairs_single_day_and_missing_axis() -> None:
+    question = "查询一下Y001产品，2026-12-07号到2026-12-18号的资产规模变化情况？"
+    buggy = QueryDSL.model_validate(
+        {
+            "status": "READY",
+            "select": [{"pool_id": "pool_aum", "agg": "SUM", "alias": "资产规模"}],
+            "time_range": {
+                "time_pool_id": "pool_trade_date",
+                "type": "ABSOLUTE",
+                "start_date": "2026-12-07",
+                "end_date": "2026-12-07",
+            },
+            "filters": {
+                "logic": "AND",
+                "conditions": [
+                    {
+                        "pool_id": "pool_prod_code",
+                        "agg": "NONE",
+                        "op": "EQ",
+                        "value": ["Y001"],
+                    }
+                ],
+            },
+            "order_by": [],
+            "limit": 1000,
+        }
+    )
+    catalog = {pool["pool_id"]: recall_service.normalize_pool(pool) for pool in SNAPSHOT}
+    fixed = llm_service._apply_time_series_guard(buggy, question, catalog)
+    assert fixed.time_range is not None
+    assert fixed.time_range.start_date == "2026-12-07"
+    assert fixed.time_range.end_date == "2026-12-18"
+    assert [(item.pool_id, item.agg) for item in fixed.select] == [
+        ("pool_trade_date", "NONE"),
+        ("pool_aum", "SUM"),
+    ]
+    assert fixed.order_by[0].pool_id == "pool_trade_date"
+    assert fixed.order_by[0].direction == "ASC"
+
+
 def test_06_system_prompt_injects_candidates_and_rules() -> None:
     pools = recall_service.recall_pools("权益类产品持仓份额近一月收益率", top_k=15)
     prompt = llm_service.build_system_prompt(pools)
@@ -454,6 +517,7 @@ def test_06_system_prompt_injects_candidates_and_rules() -> None:
     assert "NEED_CLARIFICATION" in prompt
     assert "OUT_OF_SCOPE" in prompt
     assert "Few-Shot" in prompt
+    assert "时间轴字段池" in prompt
 
 
 # ---------------------------------------------------------------------------

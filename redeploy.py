@@ -2,24 +2,25 @@
 r"""ChatBI Platform 部署与实例启停脚本。
 
 功能：
+- 默认叠加 docker-compose.dev.yml，保留 PostgreSQL/Redis/MySQL/ClickHouse/ES 的宿主机端口映射，
+  便于本地 DBeaver 等客户端连接；
 - 默认（redeploy）：重建并重启前端与后端应用容器 cokeai、cokecatalog、cokeweb，
   启动前强制走 Docker 构建，启动后等待健康检查并清理 Redis 查询结果缓存；
-- start：启动全部实例（或指定服务），容器不存在时自动创建，不重新构建镜像；
+- start：重新构建镜像、强制重建并重启全部实例（或指定服务），同时清理 Redis 查询结果缓存；
 - stop：停止全部实例（或指定服务），保留容器与数据卷；
 - restart：重启全部实例（或指定服务），等待健康检查通过；
 - gateway：仅重启宿主机本地 Embedding OpenAI 兼容网关（F:\ai\st-env + F:\models\bge-small-finance-v2）。
 
 当目标服务包含 ``cokeai`` 时，redeploy / start / restart / stop 会联动管理本地 Embedding 网关：
-- redeploy / restart：重启网关并等待 /health 就绪；
-- start：确保网关在线，未运行则启动；
+- redeploy / start / restart：重启网关并等待 /health 就绪；
 - stop：停止本地网关进程。
 
 用法（在任意目录执行均可，脚本自动定位项目根目录）：
-    python redeploy.py                    # 一键重建并部署全部应用服务
+    python redeploy.py                    # 一键重建并部署全部应用服务（默认保留本地端口映射）
     python redeploy.py --no-cache         # 忽略 Docker 构建缓存
-    python redeploy.py --dev              # 同时启用 docker-compose.dev.yml（暴露本地调试端口）
+    python redeploy.py --no-dev           # 不叠加 docker-compose.dev.yml（不暴露本地数据库端口）
     python redeploy.py cokeai             # 只重新部署指定服务
-    python redeploy.py start              # 启动全部实例
+    python redeploy.py start              # 重建镜像并重新创建、启动全部实例
     python redeploy.py stop               # 关闭/停止全部实例
     python redeploy.py restart            # 重启全部实例
     python redeploy.py stop cokeai        # 仅停止指定服务
@@ -30,6 +31,7 @@ r"""ChatBI Platform 部署与实例启停脚本。
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -454,7 +456,7 @@ def _run_gateway_only() -> int:
     return 0
 
 
-def _compose_files(use_dev: bool) -> list[str]:
+def _compose_files(use_dev: bool = True) -> list[str]:
     files = ["-f", str(ROOT / "docker-compose.yml")]
     if use_dev:
         dev_file = ROOT / "docker-compose.dev.yml"
@@ -677,26 +679,76 @@ def _run_redeploy(
     return 0
 
 
-def _run_start(compose: list[str], files: list[str], services: list[str]) -> int:
+def _buildable_services(
+    compose: list[str], files: list[str], services: list[str]
+) -> list[str]:
+    """返回选中服务中具备 build 配置、可重新构建镜像的服务列表。"""
+    result = _run(compose + files + ["config", "--format", "json"], capture=True)
+    if result.returncode == 0 and result.stdout.strip():
+        try:
+            config = json.loads(result.stdout)
+            service_configs = config.get("services") or {}
+            return [
+                service
+                for service in services
+                if isinstance(service_configs.get(service), dict)
+                and service_configs[service].get("build")
+            ]
+        except (TypeError, ValueError):
+            pass
+    fallback = {"cokeai", "cokecatalog", "cokesandbox", "cokeweb"}
+    return [service for service in services if service in fallback]
+
+
+def _run_start(
+    compose: list[str],
+    files: list[str],
+    services: list[str],
+    *,
+    no_cache: bool = False,
+) -> int:
     print("=" * 60)
     print(f"项目根目录：{ROOT}")
-    print(f"启动实例：{' '.join(services)}")
+    print(f"重建并重启实例：{' '.join(services)}")
     print("=" * 60)
-    _handle_gateway("确保启动", services)
-    print("[1/2] 启动容器（不重新构建镜像）...")
-    up_result = _run(
-        compose + files + ["up", "-d", "--no-build", *services]
-    )
+    _handle_gateway("重启", services)
+    build_services = _buildable_services(compose, files, services)
+    if no_cache and build_services:
+        print("[1/3] 无缓存构建镜像...")
+        build_result = _run(compose + files + ["build", "--no-cache", *build_services])
+        if build_result.returncode != 0:
+            print("[ERROR] 镜像构建失败，请查看上方 Docker 输出。")
+            return build_result.returncode
+        print("[2/3] 强制重建并启动容器...")
+        up_cmd = compose + files + ["up", "-d", "--force-recreate", *services]
+    elif build_services:
+        print("[1/3] 构建镜像并强制重建容器...")
+        up_cmd = compose + files + [
+            "up",
+            "-d",
+            "--build",
+            "--force-recreate",
+            *services,
+        ]
+    else:
+        print("[1/3] 强制重建并启动容器（选中服务无需构建镜像）...")
+        up_cmd = compose + files + ["up", "-d", "--force-recreate", *services]
+
+    up_result = _run(up_cmd)
     if up_result.returncode != 0:
         print("[ERROR] 容器启动失败，请查看上方 Docker 输出。")
         return up_result.returncode
 
-    print("[2/2] 等待容器健康检查通过...")
+    print("[2/3] 等待容器健康检查通过...")
     states = _wait_healthy(compose, files, services)
     _print_states(states)
 
+    print("[3/3] 清理 Redis 热点查询缓存...")
+    print(f"  - {_clear_result_cache(compose, files, services)}")
+
     print("=" * 60)
-    print("实例已全部启动。")
+    print("实例已全部重建并启动，修改后的新代码已生效。")
+    print("如浏览器仍显示旧内容，请按 Ctrl+F5 强制刷新。")
     print("=" * 60)
     return 0
 
@@ -766,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="flag_action",
         action="store_const",
         const="start",
-        help="启动全部实例（或 targets 中指定服务）",
+        help="重新构建镜像并重启全部实例（或 targets 中指定服务）",
     )
     action_group.add_argument(
         "--stop",
@@ -792,12 +844,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-cache",
         action="store_true",
-        help="Docker 构建时禁用缓存（仅 redeploy 生效）",
+        help="Docker 构建时禁用缓存（仅 redeploy / start 生效）",
     )
-    parser.add_argument(
+    dev_group = parser.add_mutually_exclusive_group()
+    dev_group.add_argument(
         "--dev",
+        dest="dev",
         action="store_true",
-        help="叠加 docker-compose.dev.yml（暴露本地调试端口）",
+        default=True,
+        help="叠加 docker-compose.dev.yml（默认已启用，保留本地数据库/中间件端口映射）",
+    )
+    dev_group.add_argument(
+        "--no-dev",
+        dest="dev",
+        action="store_false",
+        help="不叠加 docker-compose.dev.yml（不向宿主机暴露数据库/中间件端口）",
     )
     return parser
 
@@ -844,13 +905,15 @@ def main() -> int:
         except ValueError as exc:
             parser.error(str(exc))
 
-        if args.no_cache and action != "redeploy":
+        if args.no_cache and action not in {"redeploy", "start"}:
             print(f"[INFO] 动作 {action} 不执行镜像构建，已忽略 --no-cache。")
 
         if action == "redeploy":
             return _run_redeploy(compose, files, services, no_cache=args.no_cache)
         if action == "start":
-            return _run_start(compose, files, services)
+            return _run_start(
+                compose, files, services, no_cache=args.no_cache
+            )
         if action == "stop":
             return _run_stop(compose, files, services)
         if action == "restart":
