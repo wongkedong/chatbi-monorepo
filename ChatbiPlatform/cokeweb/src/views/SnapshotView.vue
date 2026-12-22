@@ -4,6 +4,7 @@ import { api } from '@/api/client'
 import type { SnapshotRecord } from '@/api/types'
 import CaliberCapsule from '@/components/CaliberCapsule.vue'
 import ChartRenderer from '@/components/ChartRenderer.vue'
+import DataSummaryCard from '@/components/DataSummaryCard.vue'
 import DataTable from '@/components/DataTable.vue'
 import SandboxCodeDrawer from '@/components/SandboxCodeDrawer.vue'
 import { showToast } from '@/composables/useToast'
@@ -28,6 +29,24 @@ const hasChart = computed(
     Boolean(snapshot.value?.chart_spec) &&
     snapshot.value?.chart_spec?.chart_type !== 'table_only' &&
     (snapshot.value?.rows?.length || 0) > 0,
+)
+
+const persistedSummaryText = computed(() =>
+  String(snapshot.value?.summary_text || snapshot.value?.summary || '').trim(),
+)
+const persistedSummaryMode = computed(() =>
+  String(snapshot.value?.summary_mode || '').trim().toUpperCase(),
+)
+const persistedRlsText = computed(() => String(snapshot.value?.rls_scope_text || '').trim())
+const persistedScope = computed(() => String(snapshot.value?.aggregation_scope || '').trim())
+const persistedTotalRows = computed<number | null>(() =>
+  persistedScope.value === 'FULL_MEMORY' ? snapshot.value?.rows?.length ?? null : null,
+)
+const showPersistedSummary = computed(
+  () =>
+    Boolean(persistedSummaryText.value) ||
+    Boolean(persistedSummaryMode.value) ||
+    Boolean(persistedRlsText.value),
 )
 
 function formatTime(value?: string | null): string {
@@ -152,19 +171,22 @@ watch(() => props.snapshotId, () => void loadSnapshot(), { immediate: true })
         :analysis-mode="snapshot.analysis_mode"
       />
 
-      <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
-        <div class="border-b border-slate-100 bg-gradient-to-r from-slate-50 to-blue-50/40 px-4 py-3">
-          <div class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z" />
-            </svg>
-            冻结摘要
-          </div>
-          <p class="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
-            {{ snapshot.summary || '该快照暂无摘要' }}
-          </p>
-        </div>
+      <DataSummaryCard
+        v-if="showPersistedSummary"
+        :summary-text="persistedSummaryText"
+        :rls-scope-text="persistedRlsText"
+        :aggregation-scope="persistedScope"
+        :summary-mode="persistedSummaryMode"
+        :total-rows="persistedTotalRows"
+        :displayed-rows="snapshot.rows.length"
+        :is-truncated="Boolean(snapshot.is_truncated)"
+        :verified="
+          persistedSummaryMode === 'LLM_VERIFIED' ||
+          persistedSummaryMode === 'TEMPLATE_FALLBACK'
+        "
+      />
 
+      <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
           <span class="text-xs text-slate-500">
             共 <span class="font-semibold text-slate-700">{{ snapshot.rows.length }}</span> 行冻结结果

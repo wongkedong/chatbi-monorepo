@@ -5,6 +5,7 @@ import ActiveContextBar from '@/components/ActiveContextBar.vue'
 import AlternativeBar from '@/components/AlternativeBar.vue'
 import CaliberCapsule from '@/components/CaliberCapsule.vue'
 import ChartRenderer from '@/components/ChartRenderer.vue'
+import DataSummaryCard from '@/components/DataSummaryCard.vue'
 import DataTable from '@/components/DataTable.vue'
 import DegradedNoticeCard from '@/components/DegradedNoticeCard.vue'
 import DisambiguateCard from '@/components/DisambiguateCard.vue'
@@ -20,6 +21,7 @@ import {
   applyStageEvent,
   askStream,
   createInitialExecutionSteps,
+  createInitialSummaryState,
   finalizeExecutionSteps,
   rerunDsl,
   type AskStreamOptions,
@@ -35,7 +37,11 @@ import type {
   ExecutionStep,
   RoleClarifyOption,
   SessionRecord,
+  StreamSummaryChunkPayload,
+  StreamSummaryDonePayload,
+  StreamSummaryStartPayload,
   SuggestTerm,
+  SummaryState,
 } from '@/api/types'
 import { showToast } from '@/composables/useToast'
 import { useSessionStore } from '@/stores/session'
@@ -144,6 +150,7 @@ interface ChatMessage {
   degraded: StreamMaintenanceDegradedPayload | null
   result: StreamResultPayload | null
   summary: string
+  summaryState: SummaryState
   done: StreamDonePayload | null
   error: { code: string; message: string } | null
   traceId: string
@@ -442,6 +449,7 @@ function createMessage(
     degraded: null,
     result: null,
     summary: '',
+    summaryState: createInitialSummaryState(),
     done: null,
     error: null,
     traceId: '',
@@ -655,15 +663,98 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
             payload.chart_spec && payload.chart_spec.chart_type !== 'table_only'
               ? 'both'
               : 'table'
+          current.summaryState = {
+            ...createInitialSummaryState(),
+            phase: 'loading',
+            displayedRows: payload.row_count,
+            isTruncated: Boolean(payload.is_truncated),
+          }
+          scrollToBottom()
+        },
+        onSummaryStart: (payload: StreamSummaryStartPayload) => {
+          const totalRows = Number(payload.total_rows)
+          current.summaryState = {
+            ...current.summaryState,
+            phase: 'loading',
+            rlsScopeText: String(payload.rls_scope_text || current.summaryState.rlsScopeText || ''),
+            aggregationScope: String(payload.aggregation_scope || ''),
+            totalRows: Number.isFinite(totalRows) ? totalRows : null,
+            isTruncated:
+              payload.is_truncated !== undefined
+                ? Boolean(payload.is_truncated)
+                : Boolean(current.result?.is_truncated),
+            summaryMode: '',
+            verified: false,
+            latencyMs: 0,
+            sentences: [],
+            text: '',
+          }
+          scrollToBottom()
+        },
+        onSummaryChunk: (payload: StreamSummaryChunkPayload) => {
+          const sentence = String(payload.sentence || '')
+          if (!sentence) return
+          current.summaryState.phase = 'streaming'
+          current.summaryState.sentences = [...current.summaryState.sentences, sentence]
+          current.summaryState.text += sentence
+          current.summaryState.verified = Boolean(payload.verified)
+          current.summaryState.displayedRows =
+            current.summaryState.displayedRows ?? current.result?.row_count ?? null
+          current.summary = current.summaryState.text
+          scrollToBottom()
+        },
+        onSummaryDone: (payload: StreamSummaryDonePayload) => {
+          const mode = String(payload.summary_mode || '').trim().toUpperCase()
+          current.summaryState.summaryMode = mode
+          current.summaryState.verified = Boolean(payload.verified)
+          current.summaryState.latencyMs = Number(payload.latency_ms || 0)
+          current.summaryState.rlsScopeText = String(
+            payload.rls_scope_text || current.summaryState.rlsScopeText || '',
+          )
+          current.summaryState.aggregationScope = String(
+            payload.aggregation_scope || current.summaryState.aggregationScope || '',
+          )
+          if (payload.is_truncated !== undefined) {
+            current.summaryState.isTruncated = Boolean(payload.is_truncated)
+          }
+          current.summaryState.phase = mode === 'SKIPPED' ? 'skipped' : 'done'
+          if (mode === 'SKIPPED') {
+            current.summaryState.sentences = []
+            current.summaryState.text = ''
+            current.summary = ''
+          }
+          scrollToBottom()
         },
         onSummaryDelta: (delta) => {
+          if (
+            current.summaryState.summaryMode ||
+            current.summaryState.phase === 'done' ||
+            current.summaryState.phase === 'skipped'
+          ) {
+            return
+          }
           current.summary += delta
+          if (
+            current.summaryState.phase === 'loading' ||
+            current.summaryState.phase === 'streaming'
+          ) {
+            current.summaryState.phase = 'streaming'
+            current.summaryState.text = current.summary
+          }
           scrollToBottom()
         },
         onDone: (payload) => {
           current.done = payload
           current.traceId = payload.trace_id || current.traceId
           current.turnIndex = payload.turn_index ?? current.turnIndex
+          if (
+            (current.summaryState.phase === 'loading' ||
+              current.summaryState.phase === 'streaming') &&
+            !current.summaryState.summaryMode
+          ) {
+            current.summaryState.phase = current.summary.trim() ? 'done' : 'idle'
+            current.summaryState.text = current.summaryState.text || current.summary
+          }
           current.status = 'done'
         },
         onError: (payload) => {
@@ -673,6 +764,12 @@ async function askQuestion(presetQuestion?: string): Promise<void> {
           current.turnIndex = payload.turn_index ?? current.turnIndex
           current.intentType = payload.intent_type || current.intentType
           current.changeNotes = payload.change_notes || []
+          if (
+            current.summaryState.phase === 'loading' ||
+            current.summaryState.phase === 'streaming'
+          ) {
+            current.summaryState.phase = 'idle'
+          }
           current.status = 'error'
         },
       },
@@ -722,6 +819,7 @@ async function applyRerun(message: ChatMessage, command: RerunCommand): Promise<
   message.error = null
   message.done = null
   message.summary = ''
+  message.summaryState = { ...createInitialSummaryState(), phase: 'loading' }
   scrollToBottom()
   try {
     await rerunDsl(
@@ -770,15 +868,36 @@ async function applyRerun(message: ChatMessage, command: RerunCommand): Promise<
             payload.chart_spec && payload.chart_spec.chart_type !== 'table_only'
               ? 'both'
               : 'table'
+          message.summaryState = {
+            ...createInitialSummaryState(),
+            phase: 'loading',
+            displayedRows: payload.row_count,
+            isTruncated: Boolean(payload.is_truncated),
+          }
         },
         onSummaryDelta: (delta) => {
           message.summary += delta
+          if (
+            message.summaryState.phase === 'loading' ||
+            message.summaryState.phase === 'streaming' ||
+            message.summaryState.phase === 'idle'
+          ) {
+            message.summaryState.phase = 'streaming'
+            message.summaryState.text = message.summary
+          }
           scrollToBottom()
         },
         onDone: (payload) => {
           message.done = payload
           message.traceId = payload.trace_id || message.traceId
           message.turnIndex = payload.turn_index ?? message.turnIndex
+          if (
+            message.summaryState.phase === 'loading' ||
+            message.summaryState.phase === 'streaming'
+          ) {
+            message.summaryState.phase = message.summary.trim() ? 'done' : 'idle'
+            message.summaryState.text = message.summary
+          }
           message.status = 'done'
         },
         onError: (payload) => {
@@ -1395,34 +1514,27 @@ onUnmounted(() => {
                 :insights="msg.result.insights || []"
               />
 
-              <div class="border-b border-slate-100 px-4 py-3.5">
-                <div class="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2L12 3z"
-                    />
-                  </svg>
-                  AI 数据解读
-                  <span v-if="msg.status === 'streaming'" class="text-[11px] font-normal text-blue-500">
-                    流式生成中…
-                  </span>
-                  <span v-else-if="msg.status === 'aborted'" class="text-[11px] font-normal text-slate-400">
-                    已停止生成
-                  </span>
-                </div>
-                <p
-                  v-if="msg.summary"
-                  class="whitespace-pre-wrap text-sm leading-relaxed text-slate-700"
-                  :class="{ 'typing-caret': msg.status === 'streaming' }"
-                >
-                  {{ msg.summary }}
-                </p>
-                <p v-else-if="msg.status === 'streaming'" class="text-xs text-slate-400">
-                  正在等待流式解读…
-                </p>
-                <p v-else class="text-xs text-slate-400">暂无解读</p>
+              <div class="border-b border-slate-100 px-4 py-3">
+                <DataSummaryCard
+                  :loading="
+                    msg.summaryState.phase === 'loading' ||
+                    msg.summaryState.phase === 'streaming'
+                  "
+                  :streaming="msg.summaryState.phase === 'streaming'"
+                  :sentences="msg.summaryState.sentences"
+                  :summary-text="msg.summaryState.text || msg.summary"
+                  :fallback-text="msg.summary"
+                  :rls-scope-text="msg.summaryState.rlsScopeText"
+                  :aggregation-scope="msg.summaryState.aggregationScope"
+                  :total-rows="msg.summaryState.totalRows"
+                  :displayed-rows="msg.summaryState.displayedRows ?? msg.result.row_count"
+                  :is-truncated="
+                    msg.summaryState.isTruncated || Boolean(msg.result.is_truncated)
+                  "
+                  :summary-mode="msg.summaryState.summaryMode"
+                  :verified="msg.summaryState.verified"
+                  :latency-ms="msg.summaryState.latencyMs || null"
+                />
               </div>
 
               <div class="border-b border-slate-100 px-4 py-2.5">

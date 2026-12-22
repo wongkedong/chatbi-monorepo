@@ -540,6 +540,8 @@ async function submitCreateRoute(): Promise<void> {
       is_fallback: newRoute.is_fallback,
       is_enabled: newRoute.is_enabled,
       description: newRoute.description.trim(),
+      summary_enabled: true,
+      summary_model_version: null,
     }
     await api.createModelRoute(payload)
     showToast(`路由 ${routeId} 已创建并热同步生效`)

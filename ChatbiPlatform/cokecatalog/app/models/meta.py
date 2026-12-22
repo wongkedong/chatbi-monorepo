@@ -147,6 +147,11 @@ class AuditLogItem(BaseModel):
     corrected_dsl_json: dict[str, Any] | None = None
     annotated_by: str | None = None
     annotated_at: str | None = None
+    summary_text: str | None = None
+    summary_mode: str | None = None
+    is_truncated: bool = False
+    aggregation_scope: str | None = None
+    rls_scope_text: str | None = None
 
 
 # ---------------------------------------------------------------------------

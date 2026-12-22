@@ -2789,6 +2789,19 @@ export interface components {
             annotated_by?: string | null;
             /** Annotated At */
             annotated_at?: string | null;
+            /** Summary Text */
+            summary_text?: string | null;
+            /** Summary Mode */
+            summary_mode?: string | null;
+            /**
+             * Is Truncated
+             * @default false
+             */
+            is_truncated: boolean;
+            /** Aggregation Scope */
+            aggregation_scope?: string | null;
+            /** Rls Scope Text */
+            rls_scope_text?: string | null;
         };
         /**
          * AuthUser
@@ -5246,6 +5259,13 @@ export interface components {
              * @default 1
              */
             sc_votes: number;
+            /** Summary Model Version */
+            summary_model_version?: string | null;
+            /**
+             * Summary Enabled
+             * @default true
+             */
+            summary_enabled: boolean;
             /** Route Id */
             route_id: string;
         };
@@ -5288,6 +5308,13 @@ export interface components {
              * @default 1
              */
             sc_votes: number;
+            /** Summary Model Version */
+            summary_model_version?: string | null;
+            /**
+             * Summary Enabled
+             * @default true
+             */
+            summary_enabled: boolean;
             /** Created At */
             created_at?: string | null;
             /** Updated At */
@@ -5314,6 +5341,10 @@ export interface components {
             engine_mode?: string | null;
             /** Sc Votes */
             sc_votes?: number | null;
+            /** Summary Model Version */
+            summary_model_version?: string | null;
+            /** Summary Enabled */
+            summary_enabled?: boolean | null;
         };
         /**
          * ParseRequest

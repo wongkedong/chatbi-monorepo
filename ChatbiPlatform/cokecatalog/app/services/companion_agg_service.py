@@ -935,11 +935,11 @@ def execute_companion_agg(
     effective_dialect = _resolve_dialect(ds_id, dialect or (
         str((caliber_card or {}).get("dialect") or "") or None
     ))
-    timeout = (
-        float(timeout_sec)
-        if timeout_sec is not None
-        else float(get_settings().COMPANION_AGG_TIMEOUT_SEC or 3.5)
-    )
+    if timeout_sec is not None:
+        timeout = float(timeout_sec)
+    else:
+        configured_timeout = get_settings().COMPANION_AGG_TIMEOUT_SEC
+        timeout = float(3.5 if configured_timeout is None else configured_timeout)
     if timeout <= 0:
         return _degraded_result(
             "TIMEOUT: companion aggregation timeout budget <= 0",

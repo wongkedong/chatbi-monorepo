@@ -417,6 +417,87 @@ export interface FavoriteCreatePayload {
   chart_spec_json?: ChartSpec | null
 }
 
+/* ----------------------------- Phase 9：异步流式数据总结 ----------------------------- */
+
+export type AggregationScope = 'FULL_MEMORY' | 'FULL_COMPANION_AGG' | 'SAMPLE_TOP_N' | string
+export type SummaryMode = 'LLM_VERIFIED' | 'TEMPLATE_FALLBACK' | 'SKIPPED' | string
+export type SummaryPhase = 'idle' | 'loading' | 'streaming' | 'done' | 'skipped' | 'error'
+
+export interface MetricExtremeItem {
+  entity?: string | null
+  value_display?: string
+  [key: string]: unknown
+}
+
+export interface MetricProfileItem {
+  field_name: string
+  additive_type?: string
+  sum_display?: string | null
+  avg_display?: string | null
+  min_display?: string | null
+  max_display?: string | null
+  max_item?: MetricExtremeItem | null
+  min_item?: MetricExtremeItem | null
+  top3_concentration_display?: string | null
+  positive_count?: number | null
+  negative_count?: number | null
+  over_limit_count?: number | null
+  [key: string]: unknown
+}
+
+export interface FactPackPayload {
+  question?: string
+  rls_scope_text: string
+  aggregation_scope: AggregationScope
+  is_truncated?: boolean
+  displayed_rows?: number
+  total_rows?: number
+  time_basis?: string
+  metrics_profile?: MetricProfileItem[]
+  valid_number_pool?: string[]
+  sample_rows?: Record<string, unknown>[]
+  [key: string]: unknown
+}
+
+export interface StreamSummaryStartPayload {
+  trace_id?: string
+  aggregation_scope: AggregationScope
+  total_rows: number
+  rls_scope_text: string
+  is_truncated?: boolean
+  [key: string]: unknown
+}
+
+export interface StreamSummaryChunkPayload {
+  sentence: string
+  verified: boolean
+}
+
+export interface StreamSummaryDonePayload {
+  trace_id?: string
+  summary_mode: SummaryMode
+  verified: boolean
+  latency_ms: number
+  rls_scope_text: string
+  aggregation_scope: AggregationScope
+  is_truncated?: boolean
+  [key: string]: unknown
+}
+
+export interface SummaryState {
+  phase: SummaryPhase
+  rlsScopeText: string
+  aggregationScope: AggregationScope
+  totalRows: number | null
+  displayedRows: number | null
+  isTruncated: boolean
+  summaryMode: SummaryMode
+  verified: boolean
+  latencyMs: number
+  sentences: string[]
+  text: string
+}
+
 export interface SnapshotRecord {
   snapshot_id: string
   owner_user_id: string
@@ -431,6 +512,11 @@ export interface SnapshotRecord {
   chart_spec: ChartSpec | null
   chart_spec_json?: ChartSpec | null
   summary: string
+  summary_text?: string | null
+  summary_mode?: string | null
+  is_truncated?: boolean
+  aggregation_scope?: string | null
+  rls_scope_text?: string | null
   analysis_mode: string
   sandbox_code: string | null
   created_at: string

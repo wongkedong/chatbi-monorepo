@@ -105,6 +105,9 @@ services:
       RERANKER_MODEL_NAME: ${RERANKER_MODEL_NAME:-BAAI/bge-reranker-base}
       RERANKER_API_BASE: ${RERANKER_API_BASE:-}
       RERANKER_API_KEY: ${RERANKER_API_KEY:-}
+      # Phase 9 受控总结 Mock 测试钩子（默认关闭）
+      SUMMARY_MOCK_HALLUCINATION: ${SUMMARY_MOCK_HALLUCINATION:-}
+      SUMMARY_MOCK_HALLUCINATION_ALWAYS: ${SUMMARY_MOCK_HALLUCINATION_ALWAYS:-0}
     # 严禁向 cokeai 注入任何 POSTGRES_/META_DB_/WH_ 数据库配置
     depends_on:
       cokecatalog:
@@ -208,6 +211,9 @@ services:
       IM_MOCK_ENABLED: "true"
       IM_CALLBACK_SECRET: ${IM_CALLBACK_SECRET:-dev-im-secret}
       INSPECTION_CRON: "${INSPECTION_CRON:-0 7 * * *}"
+      # Phase 9 截断伴随全局聚合短超时（秒，可配置）
+      COMPANION_AGG_TIMEOUT_SEC: ${COMPANION_AGG_TIMEOUT_SEC:-3.5}
+      SUMMARY_PREVIEW_MAX_ROWS: ${SUMMARY_PREVIEW_MAX_ROWS:-1000}
     depends_on:
       postgres:
         condition: service_healthy

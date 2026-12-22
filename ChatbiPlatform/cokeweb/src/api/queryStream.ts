@@ -7,6 +7,10 @@ import type {
   ExecutionStep,
   RoleClarifyOption,
   StageEventPayload,
+  StreamSummaryChunkPayload,
+  StreamSummaryDonePayload,
+  StreamSummaryStartPayload,
+  SummaryState,
 } from './types'
 
 export type StageStep =
@@ -38,6 +42,22 @@ const LEGACY_STEP_TO_KEY: Record<string, string> = {
   EXECUTING_SQL: 'DATA_EXECUTION',
   ANALYZING_SANDBOX: 'DATA_EXECUTION',
   GENERATING_SUMMARY: 'VISUAL_AND_EXPLAIN',
+}
+
+export function createInitialSummaryState(): SummaryState {
+  return {
+    phase: 'idle',
+    rlsScopeText: '',
+    aggregationScope: '',
+    totalRows: null,
+    displayedRows: null,
+    isTruncated: false,
+    summaryMode: '',
+    verified: false,
+    latencyMs: 0,
+    sentences: [],
+    text: '',
+  }
 }
 
 export function createInitialExecutionSteps(): ExecutionStep[] {
@@ -216,6 +236,7 @@ export interface StreamDisambiguatePayload {
 
 export interface StreamResultPayload {
   trace_id: string
+  is_truncated?: boolean
   snapshot_id?: string | null
   caliber_card: CaliberCard | null
   columns: string[]
@@ -273,6 +294,9 @@ export interface AskStreamHandlers {
   onDisambiguate?: (payload: StreamDisambiguatePayload) => void
   onMaintenanceDegraded?: (payload: StreamMaintenanceDegradedPayload) => void
   onResult?: (payload: StreamResultPayload) => void
+  onSummaryStart?: (payload: StreamSummaryStartPayload) => void
+  onSummaryChunk?: (payload: StreamSummaryChunkPayload) => void
+  onSummaryDone?: (payload: StreamSummaryDonePayload) => void
   onSummaryDelta?: (delta: string) => void
   onDone?: (payload: StreamDonePayload) => void
   onError?: (payload: StreamErrorPayload) => void
@@ -313,6 +337,12 @@ export function askStream(
       maintenance_degraded: (data) =>
         handlers.onMaintenanceDegraded?.(data as StreamMaintenanceDegradedPayload),
       result: (data) => handlers.onResult?.(data as StreamResultPayload),
+      summary_start: (data) =>
+        handlers.onSummaryStart?.(data as StreamSummaryStartPayload),
+      summary_chunk: (data) =>
+        handlers.onSummaryChunk?.(data as StreamSummaryChunkPayload),
+      summary_done: (data) =>
+        handlers.onSummaryDone?.(data as StreamSummaryDonePayload),
       summary_delta: (data) => {
         const delta = (data as { delta?: unknown }).delta
         if (typeof delta === 'string') handlers.onSummaryDelta?.(delta)

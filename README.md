@@ -719,7 +719,7 @@ python scripts/phase4_datagen/load_pg_ck.py --restore-lite
 | POST | `/api/v1/auth/sso/mock-login` | Mock-SSO 登录：`{"user_id":"admin"}` → JWT + 用户信息 |
 | GET | `/api/v1/auth/me` | 当前 JWT 用户信息、角色与权限属性 |
 | POST | `/api/v1/query/ask` | 同步自然语言问数（支持 `session_id` 多轮追问） |
-| POST | `/api/v1/query/ask/stream` | SSE 流式问数：`stage` / `clarify` / `role_clarification` / `disambiguate` / `result` / `maintenance_degraded` / `summary_delta` / `done` / `error`，`role_clarification` 返回 `entity_value/message/role_options`，`stage` 富负载含 `step_key/step_index/title/status/summary/latency_ms/branch_badge/detail_tags` 并保留旧 `step/stage/message`，`result` 含 `session_id/turn_index/intent_type/change_notes/masked_columns/cache_hit` |
+| POST | `/api/v1/query/ask/stream` | SSE 流式问数：`stage` / `clarify` / `role_clarification` / `disambiguate` / `result` / `maintenance_degraded` / `summary_start` / `summary_chunk` / `summary_done` / `summary_delta`（向后兼容）/ `done` / `error`；`result` 立即下发首屏表格与 ECharts（含 `is_truncated`），随后异步流式推送受控 AI 解读；`summary_chunk` 逐句经数值核验后下发，`summary_done` 返回 `LLM_VERIFIED | TEMPLATE_FALLBACK | SKIPPED`、核验状态、RLS 口径与统计范围 |
 | GET | `/api/v1/query/suggest-terms` | 输入框 `/` 快捷联想：`q` 模糊匹配名称/同义词，`limit` 默认 15 最大 30；仅返回当前用户可见且未熔断的健康字段池（含 `FORMULA`）及业务域与口径提示 |
 | POST | `/api/v1/query/rerun-dsl` | 免 LLM 确定性重查（SSE）：跳过解析直接路由 → 编译（强 RLS）→ 执行；携带 `session_id` 时写回会话 active DSL |
 | POST | `/api/v1/query/feedback` | 审计日志反馈（`UP` / `DOWN`） |
@@ -780,6 +780,7 @@ python scripts/phase4_datagen/load_pg_ck.py --restore-lite
 | cokeai | POST | `/internal/v1/entity/ground` | `{"entity_index_key","raw_value","top_k"}` → `EXACT_MATCH / AMBIGUOUS / NOT_FOUND` 及候选分值 |
 | cokeai | POST | `/internal/v1/semantic/parse-dsl` | `{"trace_id","question","top_k","previous_dsl","previous_question","history_brief"}` → 业务域识别、召回 + QueryDSL + `intent_type/change_notes` |
 | cokeai | POST | `/internal/v1/semantic/nlg-stream` | 入参结果预览与口径胶囊，SSE 推送 `{"delta":"..."}` 直至 `[DONE]` |
+| cokeai | POST | `/internal/v1/summary/stream` | Phase 9 受控 NLG 流式总结：仅接收 `{fact_pack, model_version?, correction_feedback?}`，强制声明 RLS 口径与统计范围、仅原样引用 Fact Pack 预格式化字段，SSE 推送 `{"delta":"..."}` 直至 `[DONE]` |
 | cokeai | POST | `/internal/v1/chart/recommend` | 确定性图表推荐：`line / bar / pie / combo / kpi / table_only` 与 `ChartSpec` |
 | cokeai | POST | `/internal/v1/semantic/generate-analysis-code` | 基于脱敏 `rows_preview` 与 `objective` 生成 `def analyze(df: pd.DataFrame) -> dict` 沙箱脚本 |
 | cokesandbox | POST | `/execute` | 受限沙箱执行（AST 审计 + 子进程隔离 + 5 秒硬超时），返回 `status/columns/rows/insights/error` |
@@ -871,6 +872,15 @@ cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run bu
 LLM_MODE=mock docker compose up --build -d
 pytest tests/e2e/test_phase8_e2e.py tests/e2e/test_phase7b_e2e.py -v
 
+# Phase 9：零幻觉异步流式总结 / 截断伴随全局聚合 / 逐句数值核验 / RLS 口径声明
+pytest ChatbiPlatform/cokecatalog/tests/test_phase9_profiler_companion.py -q
+pytest ChatbiPlatform/cokecatalog/tests/test_phase9_verifier_sse.py -q
+pytest ChatbiPlatform/cokecatalog/tests/test_phase9_modelops_summary_route.py -q
+pytest ChatbiPlatform/cokeai/tests/test_phase9_summary_service.py -q
+cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+LLM_MODE=mock docker compose up --build -d
+pytest tests/e2e/test_phase9_e2e.py tests/e2e/test_phase7b_e2e.py -v
+
 # Phase 8 Task 5：100 题 4 组 AB 对照（A1/A2/B1/B2），需先灌入 Phase 4 11.2 万行离线数据集与元数据包
 python scripts/phase4_datagen/load_pg_ck.py --reset
 python scripts/phase4_datagen/apply_meta_bundle.py
@@ -898,5 +908,13 @@ pytest tests/e2e/test_phase6b_e2e.py tests/e2e/test_phase6a_e2e.py -v
   - `ChatView.vue` 对 `ADMIN` 角色展示紧凑开关 `引擎: 默认路由 / DSL / S2SQL` 与 `投票: 1x / 3x`；`CaliberCapsule.vue` 的专家白盒新增「SQL 演化链路」Tab（原始 S2SQL → 规则修正 S2SQL → 最终物理执行 SQL，并显示 OnePassSC 共识度）。
   - `ModelOpsView.vue` 路由配置支持 `engine_mode` 与 `sc_votes`，离线评测/线上 AB 图表按 `model_version × engine_mode` 对比，并新增「自动记忆审核箱（PENDING）」Tab（`GET /api/v1/modelops/memories`、`POST /api/v1/modelops/memories/{memory_id}/approve|reject`）。
 - **100 题 AB 报告**：`python tests/phase8_ab/run_ab_benchmark.py` 运行 A1（DSL+1路）、A2（DSL+3路+修正）、B1（S2SQL+1路+修正）、B2（S2SQL+3路+修正）4 组对照，输出 `docs/phase_8/AB_DECISION_REPORT.md`，包含 80 题标准集 + 20 题高阶加难题准确率、SQL 编译通过率、P50/P95 延迟、平均 Token 与安全红线核查。
+
+### Phase 9：零幻觉异步数据总结、伴随全局聚合与 RLS 口径声明
+
+- **首屏零阻塞 + 异步流式解读**：`/api/v1/query/ask/stream` 主查询以 `LIMIT (N+1)` 截断探测，完成脱敏与字典回译后立即下发 `event: result`（表格、ECharts、取数说明书）；随后异步追加 `summary_start → summary_chunk → summary_done`，前端 `DataSummaryCard.vue` 以浅蓝骨架屏、逐句淡入、RLS 权限口径徽章、统计范围徽章（全量精确汇总 / 仅基于前 N 条样本）与「数值已核验 ✓ / 确定性模板摘要」状态标呈现，支持折叠展开、复制及本地自动总结偏好开关。
+- **剥夺 LLM 计算权**：`companion_agg_service.py` 通过 `sqlglot` 剥离主查询最外层 `ORDER BY / LIMIT`，在保留内层 RLS、防膨胀与公共水位线 CTE 的前提下构造单条同源伴随全局聚合（3.5 秒可配置短超时，超时降级 `SAMPLE_TOP_N`）；`result_profiler.py` 输出确定性 `Fact Pack`（亿/万/千分位/百分比预格式化、可加性红线、合法数字池、强制 `rls_scope_text`）。`SEMI_ADDITIVE` 仅单日截面求和，`RATIO / FORMULA` 严禁求和或简单平均。
+- **受控 NLG 与逐句核验**：`cokeai` 的 `/internal/v1/summary/stream` 仅基于 `Fact Pack` 播报且零数据库/零 Redis 直连；`summary_verifier.py` 做中文分句缓冲、数字/千分位/百分比/万/亿提取归一化比对与 RLS 越界词拦截，发现幻觉数字或越界词时该句绝不下发，自动携带 `correction_feedback` 触发 1 次纠错重写；仍失败则无缝降级 `TEMPLATE_FALLBACK` 确定性模板摘要。
+- **审计与快照沉淀**：`phase9.sql` 为 `query_audit_log` 与 `query_snapshot` 增加 `summary_text / summary_mode / is_truncated / aggregation_scope / rls_scope_text`；`SnapshotView.vue` 回跳页同步展示冻结总结与 RLS 口径；ModelOps 模型路由支持 `summary_model_version / summary_enabled` 独立绑定轻快小模型，不抢占主解析模型资源。
+- **全栈 E2E 验收**：`tests/e2e/test_phase9_e2e.py` 覆盖未截断多行流式总结、截断伴随全局聚合真值对账、伴随聚合超时降级、跨日半可加防伪汇总、`mgr_a` RLS 隔离与声明、Mock 幻觉注入拦截模板降级、0 行/单标量跳过总结以及快照持久化/跨用户隔离/`cokeai` 隔离边界复核 8 项场景。
 
 > 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。

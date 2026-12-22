@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncIterator
 from typing import Any
@@ -241,6 +242,22 @@ def build_mock_summary(
                 summary = replaced
         except Exception:  # noqa: BLE001 - 测试钩子异常不得影响正常流式总结
             logger.warning("Mock 总结测试钩子执行失败，已忽略", exc_info=True)
+
+    # E2E 环境变量测试钩子：可按需强制注入幻觉数值（支持在纠错重写时持续注入）
+    hallucination = str(os.getenv("SUMMARY_MOCK_HALLUCINATION", "") or "").strip()
+    always_hallucinate = str(
+        os.getenv("SUMMARY_MOCK_HALLUCINATION_ALWAYS", "") or ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if hallucination and (not feedback or always_hallucinate):
+        if "合计为" in summary:
+            summary = re.sub(
+                r"合计为\s*[^，。]+",
+                f"合计为 {hallucination}",
+                summary,
+                count=1,
+            )
+        else:
+            summary = f"{summary.rstrip('。')}。补充数值：{hallucination}。"
     return summary
 
 
