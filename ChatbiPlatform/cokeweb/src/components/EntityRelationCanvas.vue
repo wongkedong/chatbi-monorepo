@@ -42,6 +42,7 @@ interface RelationEdgeData {
   trigger_keywords: string[]
   parallelIndex: number
   parallelCount: number
+  physicalOverrideCount: number
 }
 
 const props = defineProps<{
@@ -79,6 +80,32 @@ function defaultPosition(index: number, total: number): { x: number; y: number }
 
 function pairKey(source: string, target: string): string {
   return [source, target].sort().join('::')
+}
+
+function overridePairCount(value?: Record<string, unknown> | null): number {
+  if (!value || typeof value !== 'object') return 0
+  let total = 0
+  for (const raw of Object.values(value)) {
+    if (Array.isArray(raw)) total += raw.length
+    else if (raw && typeof raw === 'object') {
+      const keys = Object.keys(raw as Record<string, unknown>)
+      total += keys.some((key) =>
+        [
+          'source_field',
+          'source_col',
+          'source_key',
+          'target_field',
+          'target_col',
+          'target_key',
+          'left_field',
+          'right_field',
+        ].includes(key),
+      )
+        ? 1
+        : keys.length
+    }
+  }
+  return total
 }
 
 function syncGraph(): void {
@@ -145,6 +172,7 @@ function syncGraph(): void {
         trigger_keywords: relation.trigger_keywords || [],
         parallelIndex: index,
         parallelCount: pairCounts.get(key) || 1,
+        physicalOverrideCount: overridePairCount(relation.physical_override_json),
       },
     } as FlowEdge<RelationEdgeData>
   })
@@ -391,8 +419,18 @@ function autoLayout(): void {
               :style="edgeLabelStyle(edgeProps)"
               class="nodrag nopan absolute"
               :title="
-                (edgeProps.data as RelationEdgeData).trigger_keywords.length
-                  ? `触发词：${(edgeProps.data as RelationEdgeData).trigger_keywords.join('、')}`
+                (edgeProps.data as RelationEdgeData).trigger_keywords.length ||
+                (edgeProps.data as RelationEdgeData).physicalOverrideCount
+                  ? [
+                      (edgeProps.data as RelationEdgeData).trigger_keywords.length
+                        ? `触发词：${(edgeProps.data as RelationEdgeData).trigger_keywords.join('、')}`
+                        : '',
+                      (edgeProps.data as RelationEdgeData).physicalOverrideCount
+                        ? `已启用高级物理列覆盖 ${(edgeProps.data as RelationEdgeData).physicalOverrideCount} 组`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   : '点击编辑关系'
               "
               @click.stop="openRelationById((edgeProps.data as RelationEdgeData).relationId)"
@@ -400,6 +438,12 @@ function autoLayout(): void {
               <span class="font-mono text-[10px]">{{ (edgeProps.data as RelationEdgeData).cardinality }}</span>
               <span class="opacity-40">·</span>
               <span>{{ (edgeProps.data as RelationEdgeData).relation_label }}</span>
+              <span
+                v-if="(edgeProps.data as RelationEdgeData).physicalOverrideCount"
+                class="rounded-full border border-amber-200 bg-amber-50 px-1 text-[9px] font-semibold text-amber-700"
+              >
+                覆盖{{ (edgeProps.data as RelationEdgeData).physicalOverrideCount }}
+              </span>
             </button>
           </EdgeLabelRenderer>
         </template>

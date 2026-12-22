@@ -23,6 +23,13 @@ const drawerSaving = ref(false)
 const drawerError = ref('')
 const editingRelationId = ref('')
 const keywordInput = ref('')
+const physicalOverrideOpen = ref(false)
+
+interface PhysicalOverrideRow {
+  datasource_id: string
+  source_field: string
+  target_field: string
+}
 
 const form = reactive({
   source_entity_id: '',
@@ -37,6 +44,7 @@ const form = reactive({
   }>,
   time_align_mode: 'NONE',
   is_active: true,
+  physical_overrides: [] as PhysicalOverrideRow[],
 })
 
 const CARDINALITIES = ['1:1', '1:N', 'N:1', 'N:M']
@@ -117,8 +125,81 @@ function resetForm(): void {
   form.join_keys = [{ source_key: '', target_key: '' }]
   form.time_align_mode = 'NONE'
   form.is_active = true
+  form.physical_overrides = []
+  physicalOverrideOpen.value = false
   keywordInput.value = ''
   drawerError.value = ''
+}
+
+function parsePhysicalOverrides(raw?: Record<string, unknown> | null): PhysicalOverrideRow[] {
+  if (!raw || typeof raw !== 'object') return []
+  const rows: PhysicalOverrideRow[] = []
+  for (const [dsId, value] of Object.entries(raw)) {
+    if (!dsId) continue
+    const pushPair = (left: unknown, right: unknown) => {
+      const sourceField = String(left || '').trim()
+      const targetField = String(right || '').trim()
+      if (sourceField || targetField) {
+        rows.push({ datasource_id: dsId, source_field: sourceField, target_field: targetField })
+      }
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!item || typeof item !== 'object') continue
+        const pair = item as Record<string, unknown>
+        pushPair(
+          pair.source_field ?? pair.source_col ?? pair.source_key ?? pair.left_field ?? pair.left ?? pair.source,
+          pair.target_field ?? pair.target_col ?? pair.target_key ?? pair.right_field ?? pair.right ?? pair.target,
+        )
+      }
+    } else if (value && typeof value === 'object') {
+      const pair = value as Record<string, unknown>
+      const singleLeft =
+        pair.source_field ?? pair.source_col ?? pair.source_key ?? pair.left_field ?? pair.left ?? pair.source
+      const singleRight =
+        pair.target_field ?? pair.target_col ?? pair.target_key ?? pair.right_field ?? pair.right ?? pair.target
+      if (singleLeft !== undefined || singleRight !== undefined) {
+        pushPair(singleLeft, singleRight)
+      } else {
+        for (const [leftKey, rightVal] of Object.entries(pair)) {
+          if (typeof rightVal === 'string') pushPair(leftKey, rightVal)
+        }
+      }
+    }
+  }
+  return rows
+}
+
+function buildPhysicalOverridePayload(): Record<string, unknown> {
+  const grouped: Record<string, Array<{ source_field: string; target_field: string }>> = {}
+  for (const row of form.physical_overrides) {
+    const dsId = row.datasource_id.trim()
+    const sourceField = row.source_field.trim()
+    const targetField = row.target_field.trim()
+    if (!dsId || !sourceField || !targetField) continue
+    if (!grouped[dsId]) grouped[dsId] = []
+    grouped[dsId].push({ source_field: sourceField, target_field: targetField })
+  }
+  return grouped
+}
+
+const physicalOverrideCount = computed(
+  () =>
+    form.physical_overrides.filter(
+      (row) => row.datasource_id.trim() && row.source_field.trim() && row.target_field.trim(),
+    ).length,
+)
+
+function addPhysicalOverrideRow(): void {
+  form.physical_overrides.push({
+    datasource_id: 'ds_default_pg',
+    source_field: '',
+    target_field: '',
+  })
+}
+
+function removePhysicalOverrideRow(index: number): void {
+  form.physical_overrides.splice(index, 1)
 }
 
 function preferredKeyFor(entity: EntityRecord | null): string {
@@ -169,6 +250,8 @@ function openEditDrawer(relation: EntityRelationRecord): void {
     : [{ source_key: '', target_key: '' }]
   form.time_align_mode = relation.time_align_mode || 'NONE'
   form.is_active = relation.is_active !== false
+  form.physical_overrides = parsePhysicalOverrides(relation.physical_override_json)
+  physicalOverrideOpen.value = form.physical_overrides.length > 0
   drawerOpen.value = true
 }
 
@@ -234,6 +317,15 @@ function validateForm(): string {
   if (pairs.some((item) => !item.source_key || !item.target_key)) {
     return '每组逻辑关联键的源键与目标键均不能为空'
   }
+  for (const row of form.physical_overrides) {
+    const dsId = row.datasource_id.trim()
+    const sourceField = row.source_field.trim()
+    const targetField = row.target_field.trim()
+    if (!dsId && !sourceField && !targetField) continue
+    if (!dsId || !sourceField || !targetField) {
+      return '物理列覆盖每一行都必须填写数据源 ID、起点物理列与终点物理列'
+    }
+  }
   return ''
 }
 
@@ -246,6 +338,7 @@ async function saveRelation(): Promise<void> {
     source_key: item.source_key.trim(),
     target_key: item.target_key.trim(),
   }))
+  const physicalOverride = buildPhysicalOverridePayload()
   try {
     if (drawerMode.value === 'create') {
       await api.createEntityRelation({
@@ -257,6 +350,7 @@ async function saveRelation(): Promise<void> {
         trigger_keywords: [...form.trigger_keywords],
         join_keys: joinKeys,
         join_keys_json: joinKeys,
+        physical_override_json: physicalOverride,
         time_align_mode: form.time_align_mode,
         is_active: form.is_active,
       })
@@ -269,6 +363,7 @@ async function saveRelation(): Promise<void> {
         trigger_keywords: [...form.trigger_keywords],
         join_keys: joinKeys,
         join_keys_json: joinKeys,
+        physical_override_json: physicalOverride,
         time_align_mode: form.time_align_mode,
         is_active: form.is_active,
       }
@@ -666,6 +761,84 @@ watch(
               该实体对已存在 {{ samePairRelations.length }} 条关系：
               {{ samePairRelations.map((item) => item.relation_label).join('、') }}；
               可继续创建不同业务角色的平行连线。
+            </div>
+
+            <!-- 高级：物理列覆盖（可选） -->
+            <div class="rounded-xl border border-slate-200">
+              <button
+                type="button"
+                class="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-600"
+                @click="physicalOverrideOpen = !physicalOverrideOpen"
+              >
+                <span class="flex items-center gap-1.5">
+                  <span>高级：物理列覆盖（可选）</span>
+                  <span
+                    v-if="physicalOverrideCount"
+                    class="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700"
+                  >
+                    {{ physicalOverrideCount }} 组
+                  </span>
+                </span>
+                <span class="text-slate-400">{{ physicalOverrideOpen ? '收起' : '展开' }}</span>
+              </button>
+              <div v-if="physicalOverrideOpen" class="space-y-3 border-t border-slate-100 px-3 py-3">
+                <div class="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[11px] leading-relaxed text-blue-800">
+                  系统已按实体业务键自动派生同库物理关联；仅当底层存在异构列名时，才在此指定各数据源的物理列配对进行覆盖。
+                </div>
+                <div v-if="form.physical_overrides.length" class="space-y-2">
+                  <div
+                    v-for="(row, index) in form.physical_overrides"
+                    :key="index"
+                    class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                  >
+                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div>
+                        <label class="mb-1 block text-[10px] font-medium text-slate-500">数据源 ID</label>
+                        <input
+                          v-model="row.datasource_id"
+                          placeholder="例如 ds_default_pg"
+                          class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[10px] font-medium text-slate-500">起点物理列</label>
+                        <input
+                          v-model="row.source_field"
+                          :placeholder="preferredKeyFor(sourceEntity) || '源物理列'"
+                          class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label class="mb-1 block text-[10px] font-medium text-slate-500">终点物理列</label>
+                        <input
+                          v-model="row.target_field"
+                          :placeholder="preferredKeyFor(targetEntity) || '目标物理列'"
+                          class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div class="mt-1.5 flex justify-end">
+                      <button
+                        type="button"
+                        class="text-[11px] text-rose-500 transition hover:text-rose-700"
+                        @click="removePhysicalOverrideRow(index)"
+                      >
+                        移除该覆盖配对
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="text-[11px] text-slate-400">
+                  当前未配置物理列覆盖，系统将默认按实体业务键与逻辑关联键自动解析同库物理列。
+                </div>
+                <button
+                  type="button"
+                  class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100"
+                  @click="addPhysicalOverrideRow"
+                >
+                  + 添加物理列覆盖配对
+                </button>
+              </div>
             </div>
 
             <div

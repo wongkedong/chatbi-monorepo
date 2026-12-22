@@ -5,6 +5,9 @@ import PageHeader from '@/components/PageHeader.vue'
 import { api } from '@/api/client'
 import type {
   DataObjectOut,
+  EntityConfigCreate,
+  EntityConfigOut,
+  EntityConfigUpdate,
   EntityRecord,
   FieldPoolOut,
   MasterAliasRecord,
@@ -19,6 +22,7 @@ const aliases = ref<MasterAliasRecord[]>([])
 const entities = ref<EntityRecord[]>([])
 const objects = ref<DataObjectOut[]>([])
 const pools = ref<FieldPoolOut[]>([])
+const entityConfigs = ref<EntityConfigOut[]>([])
 const loading = ref(false)
 const syncingSourceId = ref('')
 const syncingAll = ref(false)
@@ -81,18 +85,21 @@ function formatTime(value?: string | null): string {
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
-    const [sourceData, aliasData, entityData, objectData, poolData] = await Promise.all([
-      api.listMasterSources(),
-      api.listMasterAliases(),
-      api.listAssetEntities(),
-      api.listObjects(),
-      api.listPools(),
-    ])
+    const [sourceData, aliasData, entityData, objectData, poolData, entityConfigData] =
+      await Promise.all([
+        api.listMasterSources(),
+        api.listMasterAliases(),
+        api.listAssetEntities(),
+        api.listObjects(),
+        api.listPools(),
+        api.listEntities(),
+      ])
     sources.value = sourceData
     aliases.value = aliasData
     entities.value = entityData
     objects.value = objectData
     pools.value = poolData
+    entityConfigs.value = entityConfigData
     if (!entityData.some((item) => item.entity_id === aliasEntityFilter.value)) {
       aliasEntityFilter.value =
         entityData.find((item) => item.entity_id === ALIAS_ENTITY_FALLBACK)?.entity_id ||
@@ -286,6 +293,119 @@ async function syncAllSources(): Promise<void> {
   }
 }
 
+/* ----------------------------- 实体值对齐配置（高基数实体索引） ----------------------------- */
+
+const entityConfigModal = reactive({
+  open: false,
+  mode: 'create' as 'create' | 'edit',
+  saving: false,
+  error: '',
+  form: {
+    entity_index_key: '',
+    domain_id: 'dom_product',
+    display_name: '',
+    source_object_id: '',
+    code_col: '',
+    name_col: '',
+    alias_cols_text: '',
+    target_code_pool_id: '',
+    status: 'ACTIVE',
+  },
+})
+
+function parseAliasCols(text: string): string[] {
+  return Array.from(
+    new Set(
+      text
+        .split(/[,，\n]/)
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  )
+}
+
+function openEntityConfigModal(config?: EntityConfigOut): void {
+  entityConfigModal.error = ''
+  if (config) {
+    entityConfigModal.mode = 'edit'
+    entityConfigModal.form.entity_index_key = config.entity_index_key
+    entityConfigModal.form.domain_id = config.domain_id || 'dom_product'
+    entityConfigModal.form.display_name = config.display_name
+    entityConfigModal.form.source_object_id = config.source_object_id
+    entityConfigModal.form.code_col = config.code_col
+    entityConfigModal.form.name_col = config.name_col
+    entityConfigModal.form.alias_cols_text = (config.alias_cols || []).join(', ')
+    entityConfigModal.form.target_code_pool_id = config.target_code_pool_id
+    entityConfigModal.form.status = config.status || 'ACTIVE'
+  } else {
+    entityConfigModal.mode = 'create'
+    entityConfigModal.form.entity_index_key = ''
+    entityConfigModal.form.domain_id =
+      entities.value[0]?.domain_id || 'dom_product'
+    entityConfigModal.form.display_name = ''
+    entityConfigModal.form.source_object_id = objects.value[0]?.obj_id || ''
+    entityConfigModal.form.code_col = ''
+    entityConfigModal.form.name_col = ''
+    entityConfigModal.form.alias_cols_text = ''
+    entityConfigModal.form.target_code_pool_id = pools.value[0]?.pool_id || ''
+    entityConfigModal.form.status = 'ACTIVE'
+  }
+  entityConfigModal.open = true
+}
+
+async function saveEntityConfig(): Promise<void> {
+  if (entityConfigModal.saving) return
+  entityConfigModal.error = ''
+  entityConfigModal.saving = true
+  try {
+    const key = entityConfigModal.form.entity_index_key.trim()
+    const displayName = entityConfigModal.form.display_name.trim()
+    if (!key) throw new Error('实体索引键不能为空')
+    if (!displayName) throw new Error('实体显示名称不能为空')
+    if (!entityConfigModal.form.source_object_id) throw new Error('请选择来源数据对象')
+    if (!entityConfigModal.form.code_col.trim() || !entityConfigModal.form.name_col.trim()) {
+      throw new Error('编码列与名称列均不能为空')
+    }
+    if (!entityConfigModal.form.target_code_pool_id) throw new Error('请选择目标编码语义字段')
+    const basePayload = {
+      domain_id: entityConfigModal.form.domain_id || 'dom_product',
+      display_name: displayName,
+      source_object_id: entityConfigModal.form.source_object_id,
+      code_col: entityConfigModal.form.code_col.trim(),
+      name_col: entityConfigModal.form.name_col.trim(),
+      alias_cols: parseAliasCols(entityConfigModal.form.alias_cols_text),
+      target_code_pool_id: entityConfigModal.form.target_code_pool_id,
+      status: entityConfigModal.form.status,
+    }
+    if (entityConfigModal.mode === 'create') {
+      const payload: EntityConfigCreate = { entity_index_key: key, ...basePayload }
+      await api.createEntity(payload)
+      showToast('实体值对齐配置已创建，已同步 ES 索引')
+    } else {
+      const payload: EntityConfigUpdate = basePayload
+      await api.updateEntity(key, payload)
+      showToast('实体值对齐配置已更新')
+    }
+    entityConfigModal.open = false
+    await loadAll()
+  } catch (error) {
+    entityConfigModal.error = errorMessage(error)
+  } finally {
+    entityConfigModal.saving = false
+  }
+}
+
+async function deleteEntityConfig(config: EntityConfigOut): Promise<void> {
+  if (!window.confirm(`确认删除实体值对齐配置「${config.entity_index_key}」？`)) return
+  try {
+    await api.deleteEntity(config.entity_index_key)
+    showToast('实体值对齐配置已删除')
+    await loadAll()
+  } catch (error) {
+    showToast(`删除失败：${errorMessage(error)}`, 'error')
+  }
+}
+
 /* ----------------------------- 企业别名管理 ----------------------------- */
 
 const aliasForm = reactive({
@@ -373,6 +493,9 @@ async function batchImportAliases(): Promise<void> {
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
         企业别名 <span class="font-semibold text-slate-900">{{ aliases.length }}</span>
       </span>
+      <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
+        实体值对齐 <span class="font-semibold text-slate-900">{{ entityConfigs.length }}</span>
+      </span>
       <button
         type="button"
         :disabled="syncingAll"
@@ -418,7 +541,7 @@ async function batchImportAliases(): Promise<void> {
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">同步源</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">绑定实体 / 物理对象</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">值列</th>
-              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">角色语义语义字段</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">角色语义字段</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">最近同步</th>
               <th class="whitespace-nowrap px-4 py-2.5 text-right font-medium">操作</th>
             </tr>
@@ -490,6 +613,100 @@ async function batchImportAliases(): Promise<void> {
               <td colspan="6" class="px-4 py-8 text-center text-sm text-slate-400">
                 {{ loading ? '加载中…' : '暂无主数据值同步源，请点击「新增同步源」' }}
               </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 实体值对齐配置（合并原独立配置入口） -->
+    <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5">
+        <div>
+          <div class="text-sm font-semibold text-slate-800">
+            实体值对齐配置（高基数实体索引）
+            <span class="ml-1 text-xs font-normal text-slate-400">共 {{ entityConfigs.length }} 条</span>
+          </div>
+          <p class="mt-0.5 text-xs text-slate-500">
+            配置实体编码列、名称列、别名与目标编码语义字段，用于多候选消歧与实体值精确对齐；与同步源、企业别名统一在本页维护。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-blue-700"
+          @click="openEntityConfigModal()"
+        >
+          <Plus class="h-3.5 w-3.5" />
+          新增实体值对齐配置
+        </button>
+      </div>
+      <div class="custom-scrollbar overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-slate-50 text-slate-600">
+            <tr>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">实体索引键</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">来源数据对象</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">编码列 / 名称列 / 别名列</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">目标编码语义字段</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-left font-medium">状态</th>
+              <th class="whitespace-nowrap px-4 py-2.5 text-right font-medium">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr
+              v-for="config in entityConfigs"
+              :key="config.entity_index_key"
+              class="align-top hover:bg-slate-50/60"
+            >
+              <td class="min-w-[150px] px-4 py-3">
+                <div class="font-medium text-slate-800">{{ config.display_name || config.entity_index_key }}</div>
+                <div class="mt-0.5 font-mono text-[11px] text-blue-600">{{ config.entity_index_key }}</div>
+                <div class="mt-0.5 text-[10px] text-slate-400">业务域：{{ config.domain_id }}</div>
+              </td>
+              <td class="min-w-[170px] px-4 py-3 text-xs">
+                <div class="text-slate-700">{{ objectName(config.source_object_id) }}</div>
+                <div class="mt-0.5 font-mono text-[11px] text-slate-400">{{ config.source_object_id }}</div>
+              </td>
+              <td class="min-w-[220px] px-4 py-3 text-xs text-slate-600">
+                <div>
+                  编码列 <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px]">{{ config.code_col }}</code>
+                  · 名称列 <code class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px]">{{ config.name_col }}</code>
+                </div>
+                <div v-if="(config.alias_cols || []).length" class="mt-1 flex flex-wrap gap-1">
+                  <span
+                    v-for="col in config.alias_cols"
+                    :key="col"
+                    class="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500"
+                  >
+                    {{ col }}
+                  </span>
+                </div>
+                <span v-else class="mt-1 block text-[11px] text-slate-400">未配置别名列</span>
+              </td>
+              <td class="min-w-[170px] px-4 py-3">
+                <span class="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                  {{ poolLabel(config.target_code_pool_id) }}
+                </span>
+              </td>
+              <td class="whitespace-nowrap px-4 py-3 text-xs">
+                <span
+                  class="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                  :class="config.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
+                >
+                  {{ config.status }}
+                </span>
+              </td>
+              <td class="whitespace-nowrap px-4 py-3 text-right">
+                <button class="mr-3 text-xs font-medium text-blue-600 hover:text-blue-800" @click="openEntityConfigModal(config)">
+                  编辑
+                </button>
+                <button class="text-xs font-medium text-rose-500 hover:text-rose-700" @click="deleteEntityConfig(config)">
+                  删除
+                </button>
+              </td>
+            </tr>
+            <tr v-if="entityConfigs.length === 0">
+              <td colspan="6" class="px-4 py-8 text-center text-xs text-slate-400">暂无实体值对齐配置</td>
             </tr>
           </tbody>
         </table>
@@ -724,7 +941,7 @@ async function batchImportAliases(): Promise<void> {
           <div>
             <div class="mb-1.5 flex items-center justify-between">
               <label class="block text-xs font-medium text-slate-600">
-                可绑定的角色语义语义字段（role_pool_ids）
+                可绑定的角色语义字段（role_pool_ids）
               </label>
               <span class="text-[11px] text-slate-400">
                 已选 {{ sourceModal.form.role_pool_ids.length }} 个
@@ -767,6 +984,117 @@ async function batchImportAliases(): Promise<void> {
             @click="saveSource"
           >
             {{ sourceModal.saving ? '保存中…' : '保存同步源' }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- 实体值对齐配置弹窗 -->
+    <div
+      v-if="entityConfigModal.open"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+      @click.self="entityConfigModal.open = false"
+    >
+      <div class="fade-in custom-scrollbar max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <h3 class="text-base font-semibold text-slate-900">
+            {{ entityConfigModal.mode === 'create' ? '新增实体值对齐配置' : '编辑实体值对齐配置' }}
+          </h3>
+          <button class="text-xl leading-none text-slate-400 hover:text-slate-600" @click="entityConfigModal.open = false">&times;</button>
+        </div>
+        <div class="space-y-4 p-5">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">实体索引键 *</label>
+              <input
+                v-model="entityConfigModal.form.entity_index_key"
+                :disabled="entityConfigModal.mode === 'edit'"
+                placeholder="例如 idx_product"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">显示名称 *</label>
+              <input
+                v-model="entityConfigModal.form.display_name"
+                placeholder="例如 产品"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">所属业务域</label>
+              <input
+                v-model="entityConfigModal.form.domain_id"
+                placeholder="例如 dom_product"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">状态</label>
+              <select
+                v-model="entityConfigModal.form.status"
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="INACTIVE">INACTIVE</option>
+              </select>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="mb-1 block text-xs font-medium text-slate-600">来源数据对象 *</label>
+              <select
+                v-model="entityConfigModal.form.source_object_id"
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">请选择数据对象</option>
+                <option v-for="obj in objects" :key="obj.obj_id" :value="obj.obj_id">
+                  {{ obj.obj_name }}（{{ obj.obj_id }}）
+                </option>
+              </select>
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">编码列 *</label>
+              <input
+                v-model="entityConfigModal.form.code_col"
+                placeholder="例如 prod_code"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="mb-1 block text-xs font-medium text-slate-600">名称列 *</label>
+              <input
+                v-model="entityConfigModal.form.name_col"
+                placeholder="例如 prod_name"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="mb-1 block text-xs font-medium text-slate-600">别名列（逗号分隔，可留空）</label>
+              <input
+                v-model="entityConfigModal.form.alias_cols_text"
+                placeholder="例如 short_name, alias"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="mb-1 block text-xs font-medium text-slate-600">目标编码语义字段 *</label>
+              <select
+                v-model="entityConfigModal.form.target_code_pool_id"
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">请选择目标编码语义字段</option>
+                <option v-for="pool in pools" :key="pool.pool_id" :value="pool.pool_id">
+                  {{ pool.pool_name }}（{{ pool.pool_id }}）
+                </option>
+              </select>
+            </div>
+          </div>
+          <div v-if="entityConfigModal.error" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {{ entityConfigModal.error }}
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-3.5">
+          <button class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm text-slate-600 hover:bg-slate-50" @click="entityConfigModal.open = false">取消</button>
+          <button :disabled="entityConfigModal.saving" class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50" @click="saveEntityConfig">
+            {{ entityConfigModal.saving ? '保存中…' : '保存配置' }}
           </button>
         </div>
       </div>

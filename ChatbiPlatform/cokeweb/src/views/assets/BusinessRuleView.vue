@@ -4,43 +4,66 @@ import { Plus, RefreshCw, ScrollText } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import { api } from '@/api/client'
-import type { BusinessRuleCreate, BusinessRuleRecord, BusinessRuleUpdate, EntityRecord } from '@/api/types'
+import type {
+  BusinessRuleCreate,
+  BusinessRuleRecord,
+  BusinessRuleUpdate,
+  DomainOut,
+  EntityRecord,
+} from '@/api/types'
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
 
 type RuleType = 'NAMED_FILTER' | 'DEFAULT_SCOPE' | 'TERM_CONVENTION'
 
-const RULE_TYPE_OPTIONS: Array<{ value: RuleType; label: string; desc: string; cls: string }> = [
+const RULE_TABS: Array<{ value: RuleType; label: string; hint: string; cls: string }> = [
   {
     value: 'NAMED_FILTER',
-    label: '命名筛选',
-    desc: '为业务命名口径绑定触发词与语义过滤表达式，如「存续产品」',
+    label: '命名筛选规则',
+    hint: '如存续产品 / 大额申购',
     cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   },
   {
     value: 'DEFAULT_SCOPE',
-    label: '实体默认防坑条件',
-    desc: '为实体绑定默认范围与防坑规则，如未指定日期默认最新交易日',
+    label: '实体默认口径',
+    hint: '如默认最新交易日',
     cls: 'border-amber-200 bg-amber-50 text-amber-700',
   },
   {
     value: 'TERM_CONVENTION',
-    label: '业务术语与时间口径',
-    desc: '统一业务术语与时间窗口定义，如「今年以来 / YTD」',
+    label: '业务术语与时间约定',
+    hint: '如今年以来 YTD',
     cls: 'border-violet-200 bg-violet-50 text-violet-700',
   },
 ]
 
+const RULE_TYPE_OPTIONS = RULE_TABS
+
 const rules = ref<BusinessRuleRecord[]>([])
 const entities = ref<EntityRecord[]>([])
+const domains = ref<DomainOut[]>([])
 const loading = ref(false)
-const filterType = ref<string>('')
-const filterEntity = ref<string>('')
+const activeType = ref<RuleType>('NAMED_FILTER')
+const filterEntity = ref('')
+const keywordInput = ref('')
+
+const rulesByType = computed<Record<RuleType, BusinessRuleRecord[]>>(() => {
+  const buckets: Record<RuleType, BusinessRuleRecord[]> = {
+    NAMED_FILTER: [],
+    DEFAULT_SCOPE: [],
+    TERM_CONVENTION: [],
+  }
+  for (const rule of rules.value) {
+    const type = (rule.rule_type || 'NAMED_FILTER') as RuleType
+    if (buckets[type]) buckets[type].push(rule)
+    else buckets.NAMED_FILTER.push(rule)
+  }
+  return buckets
+})
 
 const filteredRules = computed(() =>
-  rules.value.filter((rule) => {
-    if (filterType.value && rule.rule_type !== filterType.value) return false
+  (rulesByType.value[activeType.value] || []).filter((rule) => {
     if (filterEntity.value && rule.entity_id !== filterEntity.value) return false
     return true
   }),
@@ -52,10 +75,10 @@ function errorMessage(error: unknown): string {
 
 function ruleTypeMeta(type?: string | null) {
   return (
-    RULE_TYPE_OPTIONS.find((item) => item.value === type) || {
-      value: 'TERM_CONVENTION',
+    RULE_TABS.find((item) => item.value === type) || {
+      value: 'TERM_CONVENTION' as RuleType,
       label: type || '业务规则',
-      desc: '',
+      hint: '',
       cls: 'border-slate-200 bg-slate-50 text-slate-600',
     }
   )
@@ -66,15 +89,38 @@ function entityName(entityId?: string | null): string {
   return entities.value.find((item) => item.entity_id === entityId)?.entity_name || entityId
 }
 
-function parseKeywords(text: string): string[] {
-  return Array.from(
-    new Set(
-      text
-        .split(/[,，\n]/)
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
+function addKeyword(): void {
+  const raw = keywordInput.value.trim()
+  if (!raw) return
+  const words = raw
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  for (const word of words) {
+    if (!ruleModal.form.trigger_keywords.includes(word)) {
+      ruleModal.form.trigger_keywords.push(word)
+    }
+  }
+  keywordInput.value = ''
+}
+
+function removeKeyword(word: string): void {
+  ruleModal.form.trigger_keywords = ruleModal.form.trigger_keywords.filter(
+    (item) => item !== word,
   )
+}
+
+function handleKeywordKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+    event.preventDefault()
+    addKeyword()
+  } else if (
+    event.key === 'Backspace' &&
+    !keywordInput.value &&
+    ruleModal.form.trigger_keywords.length
+  ) {
+    ruleModal.form.trigger_keywords.pop()
+  }
 }
 
 function parseFilterExpr(text: string): Record<string, unknown> {
@@ -95,12 +141,14 @@ function parseFilterExpr(text: string): Record<string, unknown> {
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
-    const [ruleData, entityData] = await Promise.all([
+    const [ruleData, entityData, domainData] = await Promise.all([
       api.listBusinessRules(),
       api.listAssetEntities(),
+      api.listDomains(),
     ])
     rules.value = ruleData
     entities.value = entityData
+    domains.value = domainData
   } catch (error) {
     showToast(`加载业务口径规则失败：${errorMessage(error)}`, 'error')
   } finally {
@@ -119,7 +167,7 @@ const ruleModal = reactive({
     rule_type: 'NAMED_FILTER' as RuleType,
     domain_id: 'dom_product',
     entity_id: '',
-    trigger_keywords_text: '',
+    trigger_keywords: [] as string[],
     filter_expr_text: '{}',
     rule_prompt_text: '',
     is_active: true,
@@ -128,14 +176,15 @@ const ruleModal = reactive({
 
 function openRuleModal(rule?: BusinessRuleRecord): void {
   ruleModal.error = ''
+  keywordInput.value = ''
   if (rule) {
     ruleModal.mode = 'edit'
     ruleModal.form.rule_id = rule.rule_id
     ruleModal.form.rule_name = rule.rule_name
-    ruleModal.form.rule_type = (rule.rule_type || 'NAMED_FILTER') as RuleType
+    ruleModal.form.rule_type = (rule.rule_type || activeType.value) as RuleType
     ruleModal.form.domain_id = rule.domain_id || 'dom_product'
     ruleModal.form.entity_id = rule.entity_id || ''
-    ruleModal.form.trigger_keywords_text = (rule.trigger_keywords || []).join(', ')
+    ruleModal.form.trigger_keywords = [...(rule.trigger_keywords || [])]
     ruleModal.form.filter_expr_text = JSON.stringify(rule.filter_expr_json || {}, null, 2)
     ruleModal.form.rule_prompt_text = rule.rule_prompt_text || ''
     ruleModal.form.is_active = Boolean(rule.is_active)
@@ -143,10 +192,10 @@ function openRuleModal(rule?: BusinessRuleRecord): void {
     ruleModal.mode = 'create'
     ruleModal.form.rule_id = ''
     ruleModal.form.rule_name = ''
-    ruleModal.form.rule_type = 'NAMED_FILTER'
-    ruleModal.form.domain_id = 'dom_product'
-    ruleModal.form.entity_id = ''
-    ruleModal.form.trigger_keywords_text = ''
+    ruleModal.form.rule_type = activeType.value
+    ruleModal.form.domain_id = domains.value[0]?.domain_id || 'dom_product'
+    ruleModal.form.entity_id = filterEntity.value || ''
+    ruleModal.form.trigger_keywords = []
     ruleModal.form.filter_expr_text = '{}'
     ruleModal.form.rule_prompt_text = ''
     ruleModal.form.is_active = true
@@ -163,13 +212,14 @@ async function saveRule(): Promise<void> {
     if (!ruleName) throw new Error('规则名称不能为空')
     const promptText = ruleModal.form.rule_prompt_text.trim()
     if (!promptText) throw new Error('口径规则说明不能为空')
-    const keywords = parseKeywords(ruleModal.form.trigger_keywords_text)
+    addKeyword()
+    const keywords = [...ruleModal.form.trigger_keywords]
     if (ruleModal.form.rule_type === 'NAMED_FILTER' && !keywords.length) {
       throw new Error('命名筛选规则必须填写至少一个触发词')
     }
     const entityId = ruleModal.form.entity_id.trim() || null
     if (ruleModal.form.rule_type === 'DEFAULT_SCOPE' && !entityId) {
-      throw new Error('实体默认防坑条件必须绑定业务实体')
+      throw new Error('实体默认口径必须绑定业务实体')
     }
     const filterExpr = parseFilterExpr(ruleModal.form.filter_expr_text)
     if (ruleModal.mode === 'create') {
@@ -201,6 +251,7 @@ async function saveRule(): Promise<void> {
       showToast('业务口径规则已更新')
     }
     ruleModal.open = false
+    activeType.value = ruleModal.form.rule_type
     await loadAll()
   } catch (error) {
     ruleModal.error = errorMessage(error)
@@ -240,15 +291,6 @@ onMounted(() => {
     >
       <div class="flex flex-wrap items-center gap-2">
         <select
-          v-model="filterType"
-          class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-        >
-          <option value="">全部规则类型</option>
-          <option v-for="opt in RULE_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
-          </option>
-        </select>
-        <select
           v-model="filterEntity"
           class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         >
@@ -259,7 +301,7 @@ onMounted(() => {
         </select>
       </div>
       <span class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
-        规则 <span class="font-semibold text-slate-900">{{ filteredRules.length }}</span>
+        当前类型 <span class="font-semibold text-slate-900">{{ filteredRules.length }}</span>
       </span>
       <button
         type="button"
@@ -279,6 +321,36 @@ onMounted(() => {
         新增业务规则
       </button>
     </PageHeader>
+
+    <!-- 三类规则 Tab 切换 -->
+    <div class="inline-flex max-w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+      <button
+        v-for="tab in RULE_TABS"
+        :key="tab.value"
+        type="button"
+        class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-left text-sm font-medium transition"
+        :class="
+          activeType === tab.value
+            ? 'bg-blue-600 text-white shadow-sm'
+            : 'text-slate-600 hover:bg-slate-100'
+        "
+        @click="activeType = tab.value"
+      >
+        <span class="whitespace-nowrap">{{ tab.label }}</span>
+        <span
+          class="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+          :class="activeType === tab.value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'"
+        >
+          {{ (rulesByType[tab.value] || []).length }}
+        </span>
+        <span
+          class="hidden text-[11px] font-normal xl:inline"
+          :class="activeType === tab.value ? 'text-blue-100' : 'text-slate-400'"
+        >
+          {{ tab.hint }}
+        </span>
+      </button>
+    </div>
 
     <div v-if="filteredRules.length === 0" class="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">
       {{ loading ? '加载中…' : '暂无业务口径规则' }}
@@ -384,15 +456,21 @@ onMounted(() => {
                   {{ opt.label }}
                 </option>
               </select>
-              <div class="mt-1 text-[11px] text-slate-500">{{ ruleTypeMeta(ruleModal.form.rule_type).desc }}</div>
+              <div class="mt-1 text-[11px] text-slate-500">{{ ruleTypeMeta(ruleModal.form.rule_type).hint }}</div>
             </div>
             <div>
-              <label class="mb-1 block text-xs font-medium text-slate-600">所属业务域</label>
-              <input
+              <label class="mb-1 block text-xs font-medium text-slate-600">所属业务域 *</label>
+              <select
                 v-model="ruleModal.form.domain_id"
-                placeholder="例如 dom_product"
-                class="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-              />
+                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+              >
+                <option v-for="domain in domains" :key="domain.domain_id" :value="domain.domain_id">
+                  {{ domain.domain_name }}（{{ domain.domain_id }}）
+                </option>
+                <option v-if="!domains.some((d) => d.domain_id === ruleModal.form.domain_id)" :value="ruleModal.form.domain_id">
+                  {{ ruleModal.form.domain_id || 'dom_product' }}
+                </option>
+              </select>
             </div>
             <div>
               <label class="mb-1 block text-xs font-medium text-slate-600">
@@ -409,25 +487,61 @@ onMounted(() => {
               </select>
             </div>
             <div>
-              <label class="mb-1 block text-xs font-medium text-slate-600">状态</label>
-              <select
-                v-model="ruleModal.form.is_active"
-                class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+              <label class="mb-1 block text-xs font-medium text-slate-600">
+                启用开关
+              </label>
+              <button
+                type="button"
+                class="flex h-[38px] w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-3 text-sm transition"
+                :class="ruleModal.form.is_active ? 'text-emerald-700' : 'text-slate-500'"
+                @click="ruleModal.form.is_active = !ruleModal.form.is_active"
               >
-                <option :value="true">ACTIVE</option>
-                <option :value="false">INACTIVE</option>
-              </select>
+                <span>{{ ruleModal.form.is_active ? '已启用（ACTIVE）' : '已停用（INACTIVE）' }}</span>
+                <span
+                  class="relative h-5 w-9 rounded-full transition"
+                  :class="ruleModal.form.is_active ? 'bg-emerald-500' : 'bg-slate-300'"
+                >
+                  <span
+                    class="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition"
+                    :class="ruleModal.form.is_active ? 'left-[18px]' : 'left-0.5'"
+                  />
+                </span>
+              </button>
             </div>
           </div>
           <div>
             <label class="mb-1 block text-xs font-medium text-slate-600">
-              触发关键词{{ ruleModal.form.rule_type === 'NAMED_FILTER' ? ' *' : '' }}（逗号或换行分隔）
+              触发关键词{{ ruleModal.form.rule_type === 'NAMED_FILTER' ? ' *' : '' }}（Enter 或逗号分隔）
             </label>
-            <input
-              v-model="ruleModal.form.trigger_keywords_text"
-              placeholder="例如：存续产品, 在运作产品, 存续"
-              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-            />
+            <div class="rounded-lg border border-slate-300 bg-white p-2 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20">
+              <div v-if="ruleModal.form.trigger_keywords.length" class="mb-1.5 flex flex-wrap gap-1.5">
+                <span
+                  v-for="word in ruleModal.form.trigger_keywords"
+                  :key="word"
+                  class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
+                >
+                  {{ word }}
+                  <button
+                    type="button"
+                    class="text-blue-400 transition hover:text-rose-500"
+                    :aria-label="`移除触发词 ${word}`"
+                    @click="removeKeyword(word)"
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+              <input
+                v-model="keywordInput"
+                type="text"
+                placeholder="例如：存续产品、在运作产品、大额申购"
+                class="w-full bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+                @keydown="handleKeywordKeydown"
+              />
+            </div>
+            <div class="mt-1 text-[11px] text-slate-400">
+              已配置 {{ ruleModal.form.trigger_keywords.length }} 个触发词标签；用户问句命中后将自动套用该口径规则。
+            </div>
           </div>
           <div>
             <label class="mb-1 block text-xs font-medium text-slate-600">口径规则说明 *（人类与 AI 可读）</label>
@@ -439,7 +553,7 @@ onMounted(() => {
             ></textarea>
           </div>
           <div>
-            <label class="mb-1 block text-xs font-medium text-slate-600">语义过滤表达式（JSON 对象，仅引用已存在的 pool_id）</label>
+            <label class="mb-1 block text-xs font-medium text-slate-600">结构化过滤条件（JSON 对象，仅引用已存在的 pool_id；可留空由自然语言说明为主）</label>
             <CodeEditor
               v-model="ruleModal.form.filter_expr_text"
               lang="json"

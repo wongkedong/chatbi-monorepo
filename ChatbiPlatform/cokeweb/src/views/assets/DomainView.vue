@@ -1,15 +1,55 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
-import { Globe, Plus, RefreshCw } from 'lucide-vue-next'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Globe, Plus, RefreshCw, Wand2 } from 'lucide-vue-next'
 import PageHeader from '@/components/PageHeader.vue'
+import DomainWizardModal from '@/components/DomainWizardModal.vue'
 import { api } from '@/api/client'
-import type { DomainCreate, DomainOut, DomainUpdate } from '@/api/types'
+import type {
+  DataObjectOut,
+  DatasourceOut,
+  DomainCreate,
+  DomainOut,
+  DomainUpdate,
+  EdgeOut,
+  EntityRecord,
+  FieldPoolOut,
+  MappingOut,
+  RlsRuleOut,
+} from '@/api/types'
 import { showToast } from '@/composables/useToast'
 
 const props = defineProps<{ active: boolean }>()
 
 const domains = ref<DomainOut[]>([])
+const entities = ref<EntityRecord[]>([])
+const pools = ref<FieldPoolOut[]>([])
+const datasources = ref<DatasourceOut[]>([])
+const objects = ref<DataObjectOut[]>([])
+const edges = ref<EdgeOut[]>([])
+const mappings = ref<MappingOut[]>([])
+const rlsRules = ref<RlsRuleOut[]>([])
+const objectColumns = ref<Record<string, string[]>>({})
 const loading = ref(false)
+const wizardOpen = ref(false)
+
+const entityCountByDomain = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const entity of entities.value) {
+    const domainId = entity.domain_id || ''
+    if (!domainId) continue
+    counts[domainId] = (counts[domainId] || 0) + 1
+  }
+  return counts
+})
+
+const poolCountByDomain = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {}
+  for (const pool of pools.value) {
+    const domainId = pool.domain_id || 'dom_product'
+    counts[domainId] = (counts[domainId] || 0) + 1
+  }
+  return counts
+})
 
 const domainModal = reactive({
   open: false,
@@ -30,10 +70,56 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+async function loadObjectColumns(objectList: DataObjectOut[]): Promise<void> {
+  const results = await Promise.all(
+    objectList.map(async (obj) => {
+      try {
+        const result = await api.dryRunObject(
+          obj.sql_template,
+          obj.datasource_id || 'ds_default_pg',
+        )
+        return [obj.obj_id, result.valid && Array.isArray(result.columns) ? result.columns : []] as const
+      } catch {
+        return [obj.obj_id, [] as string[]] as const
+      }
+    }),
+  )
+  const next: Record<string, string[]> = {}
+  for (const [objId, columns] of results) next[objId] = columns
+  objectColumns.value = next
+}
+
 async function loadDomains(): Promise<void> {
   loading.value = true
   try {
-    domains.value = await api.listDomains()
+    const [
+      domainData,
+      entityData,
+      poolData,
+      datasourceData,
+      objectData,
+      edgeData,
+      mappingData,
+      rlsRuleData,
+    ] = await Promise.all([
+      api.listDomains(),
+      api.listAssetEntities(true),
+      api.listPools(),
+      api.listDatasources(),
+      api.listObjects(),
+      api.listEdges(),
+      api.listMappings(),
+      api.listRlsRules(),
+    ])
+    domains.value = domainData
+    entities.value = entityData
+    pools.value = poolData
+    datasources.value = datasourceData
+    objects.value = objectData
+    edges.value = edgeData
+    mappings.value = mappingData
+    rlsRules.value = rlsRuleData
+    await loadObjectColumns(objectData)
   } catch (error) {
     showToast(`加载业务域失败：${errorMessage(error)}`, 'error')
   } finally {
@@ -140,6 +226,14 @@ onMounted(() => {
       </button>
       <button
         type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 shadow-sm transition hover:bg-blue-100"
+        @click="wizardOpen = true"
+      >
+        <Wand2 class="h-3.5 w-3.5" />
+        向导式快速初始化新业务域
+      </button>
+      <button
+        type="button"
         class="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-blue-700"
         @click="openDomainModal()"
       >
@@ -181,6 +275,14 @@ onMounted(() => {
             <button class="text-xs font-medium text-blue-600 hover:text-blue-800" @click="openDomainModal(domain)">编辑</button>
             <button class="text-xs font-medium text-rose-500 hover:text-rose-700" @click="deleteDomain(domain)">删除</button>
           </div>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+          <span class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+            域下实体（只读）：<span class="font-semibold text-slate-700">{{ entityCountByDomain[domain.domain_id] || 0 }}</span>
+          </span>
+          <span class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+            域下语义字段（只读）：<span class="font-semibold text-slate-700">{{ poolCountByDomain[domain.domain_id] || 0 }}</span>
+          </span>
         </div>
         <p class="mt-3 text-xs leading-relaxed text-slate-600">{{ domain.description || '暂无业务域描述' }}</p>
         <div class="mt-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
@@ -270,5 +372,21 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- 向导式快速初始化新业务域 -->
+    <DomainWizardModal
+      :open="wizardOpen"
+      :domains="domains"
+      :datasources="datasources"
+      :pools="pools"
+      :objects="objects"
+      :edges="edges"
+      :mappings="mappings"
+      :object-columns="objectColumns"
+      :rls-rules="rlsRules"
+      @close="wizardOpen = false"
+      @reload="loadDomains"
+      @finished="loadDomains"
+    />
   </section>
 </template>
