@@ -45,7 +45,8 @@ Monorepo + 独立前端 + 双后端 + PostgreSQL（pgvector）+ Nginx / Docker C
         ├── test_phase2a_e2e.py     # Phase 2A 零代码扩域与精度加固全栈黑盒测试（12 项）
         ├── test_phase2b_e2e.py     # Phase 2B 可观测性、MySQL 跨库接入与安全全栈验收（12 项）
         ├── test_phase2_5_ck_e2e.py # Phase 2.5 ClickHouse 零代码扩域与全栈验收（8 项）
-        └── test_phase6b_e2e.py     # Phase 6B 混合 RAG、多版本 Alias 留优与评测全栈验收（10 项）
+        ├── test_phase6b_e2e.py     # Phase 6B 混合 RAG、多版本 Alias 留优与评测全栈验收（10 项）
+        └── test_phase10a_e2e.py    # Phase 10A 业务实体/字段分组/单轨派生/防重名导入/业务规则全栈验收（6 场景）
 ```
 
 ### 关键边界
@@ -233,7 +234,7 @@ npm run gen:api          # 从 http://127.0.0.1:8000/openapi.json 生成 src/api
 npm run dev              # Vite 将 /api 代理至 http://127.0.0.1:8000，SSE 不缓冲
 ```
 
-打开 <http://127.0.0.1:5173>，在 SSO 登录页选择 4 个企业演示身份卡片之一（`admin / mgr_a / mgr_b / compliance_01`）获取真实 JWT；登录后顶栏展示当前身份与角色，仅 `ADMIN` 角色可见「元数据配置后台」与「审计日志」Tab。未登录或任意请求遇 `401` 会清理 Token 并自动回到登录页。
+打开 <http://127.0.0.1:5173>，在 SSO 登录页选择 4 个企业演示身份卡片之一（`admin / mgr_a / mgr_b / compliance_01`）获取真实 JWT；登录后顶栏展示当前身份与角色，仅 `ADMIN` 角色可见「数据映射管理 / 数据资产管理 / 治理与安全中心 / AI 与召回中心」管理菜单与「审计与在线标注」。未登录或任意请求遇 `401` 会清理 Token 并自动回到登录页。
 
 前端检查与构建：
 ```bash
@@ -872,6 +873,12 @@ cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run bu
 LLM_MODE=mock docker compose up --build -d
 pytest tests/e2e/test_phase8_e2e.py tests/e2e/test_phase7b_e2e.py -v
 
+# Phase 10A：全站权责重构 / 业务实体全生命周期 / 字段分组 / 单轨关系派生 / 防重名物理列导入 / 业务口径与规则
+pytest ChatbiPlatform/cokecatalog/tests/test_phase10a_entity_derive.py ChatbiPlatform/cokecatalog/tests/test_phase10a_rules_dedup.py -q
+cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+LLM_MODE=mock docker compose up --build -d
+pytest tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase7b_e2e.py tests/e2e/test_phase9_e2e.py -v
+
 # Phase 9：零幻觉异步流式总结 / 截断伴随全局聚合 / 逐句数值核验 / RLS 口径声明
 pytest ChatbiPlatform/cokecatalog/tests/test_phase9_profiler_companion.py -q
 pytest ChatbiPlatform/cokecatalog/tests/test_phase9_verifier_sse.py -q
@@ -917,4 +924,35 @@ pytest tests/e2e/test_phase6b_e2e.py tests/e2e/test_phase6a_e2e.py -v
 - **审计与快照沉淀**：`phase9.sql` 为 `query_audit_log` 与 `query_snapshot` 增加 `summary_text / summary_mode / is_truncated / aggregation_scope / rls_scope_text`；`SnapshotView.vue` 回跳页同步展示冻结总结与 RLS 口径；ModelOps 模型路由支持 `summary_model_version / summary_enabled` 独立绑定轻快小模型，不抢占主解析模型资源。
 - **全栈 E2E 验收**：`tests/e2e/test_phase9_e2e.py` 覆盖未截断多行流式总结、截断伴随全局聚合真值对账、伴随聚合超时降级、跨日半可加防伪汇总、`mgr_a` RLS 隔离与声明、Mock 幻觉注入拦截模板降级、0 行/单标量跳过总结以及快照持久化/跨用户隔离/`cokeai` 隔离边界复核 8 项场景。
 
-> 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。
+### Phase 10A：全站权责重构、巨石拆解与七大资产底座补齐
+
+- **全站 5 大一级分组 × 17 菜单全景（权责单一独立页）**：
+  1. **问数分析**：智能问数、订阅与收藏；
+  2. **数据映射管理**：数据源管理、数据对象管理、物理映射总览；
+  3. **数据资产管理**：业务域管理、业务实体管理、实体关系网图、语义字段与公式、标准字典管理、主数据值索引、业务口径与规则；
+  4. **治理与安全中心**：安全与权限策略、血缘与自动巡检、审计与在线标注；
+  5. **AI 与召回中心**：问答样例与记忆库、模型路由与评测、RAG 索引版本中心。
+  - `MetaAdminView.vue` 巨石组件与独立对象关联页已彻底下线，旧 Hash 路由（如 `#/meta`、`#/meta/datasources`、`#/meta/few-shots`、`#/meta/rls`）统一自动重定向至对应新页面；`AppShell.vue` 与 `CommandPalette.vue` 同步适配左侧常驻折叠组、抽屉、顶部下拉 3 种布局与 `Ctrl/Cmd + K` 快捷跳转；全站旧过渡术语（字段池 / 公共池 / 实体对齐 / 对象关联）已清零。
+- **数据资产管理 7 大模块职责边界（单向引用、严禁越界编辑）**：
+  1. **业务域管理（`DomainView.vue`）**：独立维护业务域定义、提示词提示与域下实体/语义字段只读计数，复用向导式 `DomainWizardModal` 快速初始化新业务域；
+  2. **业务实体管理（`EntityView.vue`）**：补齐业务实体新建/编辑/删除（引用校验 409 提示）与实体下「字段分组（业务主题面）」CRUD；字段分组仅用于业务分类与 AI 主题召回，不参与实体关系连线拓扑；
+  3. **实体关系网图（`EntityRelationView.vue` / `EntityRelationCanvas.vue`）**：全站唯一关系配置入口，支持多角色平行连线、触发词与逻辑关联键；保存实体关系时由后端 `sync_derived_object_relations` 自动向下派生同步同库 `meta_object_relation`（绝不产生跨库边），边抽屉保留折叠式「高级：物理列覆盖（可选）」；
+  4. **语义字段与公式（`SemanticFieldView.vue`）**：按「业务域 → 业务实体 → 字段分组（未分组兜底）」三级左树右表组织，支持主映射/同实体副映射、标准字典绑定、`ai_visible` 与 `is_join_only` 开关及默认「隐藏仅关联列」快捷过滤；
+  5. **标准字典管理（`DictionaryView.vue`）**：逻辑码、业务同义词与分数据源/分对象物理值覆盖矩阵及正反向翻译预览；
+  6. **主数据值索引（`MasterValueView.vue`）**：合并高基数 ES 同步源、角色语义字段绑定、企业简称别名库与原独立“实体值对齐配置（高基数实体索引）”；
+  7. **业务口径与规则（`BusinessRuleView.vue`）**：第 7 个资产模块，按 `NAMED_FILTER`（命名筛选规则）/ `DEFAULT_SCOPE`（实体默认口径）/ `TERM_CONVENTION`（业务术语与时间约定）三类规则 Tab 管理，校验触发词、实体绑定与 `filter_expr_json` 中 `pool_id` 引用合法性。
+- **物理层数据映射与 AI 召回独立交付**：
+  - 数据映射管理新增纯物理层 `DatasourceView.vue`（PG/MySQL/ClickHouse 连接、Fernet 加密凭证与只读探针）与 `DataObjectView.vue`（物理表/SQL 编辑、`SELECT *` 自动注释展开、物理列与只读数据预览、挂载实体只读徽章跳转）；点击「同步物理列到语义字段」调用 `import-preview` 防重名智能预检并按 `BIND_SECONDARY`（关联为副映射）/ `MARK_JOIN_ONLY`（标为仅关联外键，不进 AI 召回）/ `CREATE_NEW`（新建语义字段）一次性落地。
+  - AI 与召回中心新增 `FewShotMemoryView.vue`，以双 Tab 整合「精选 Few-Shot 样例」与「自动回流待审记忆（PENDING）」，支持一键审核转正与热刷新检索索引；`/internal/v1/meta/snapshot` 扩展下发 `field_groups`、`business_rules` 及字段 `group_id / ai_visible / is_join_only`。
+- **Phase 10A 验收命令**：
+  ```bash
+  # 后端专项验收（迁移/实体生命周期/字段分组/单轨派生/防重名导入/业务规则/快照）
+  pytest ChatbiPlatform/cokecatalog/tests/test_phase10a_entity_derive.py ChatbiPlatform/cokecatalog/tests/test_phase10a_rules_dedup.py -q
+  # 契约刷新、类型检查与生产构建
+  cd ChatbiPlatform/cokeweb && npm run gen:api && npm run type-check && npm run build && cd ../..
+  # 全栈健康启动与黑盒 E2E（本阶段 6 场景 + Phase 7B / Phase 9 回归）
+  LLM_MODE=mock docker compose up --build -d
+  pytest tests/e2e/test_phase10a_e2e.py tests/e2e/test_phase7b_e2e.py tests/e2e/test_phase9_e2e.py -v
+  ```
+
+> 说明：`tests/e2e/test_phase2a_e2e.py`、`tests/e2e/test_phase2b_e2e.py`、`tests/e2e/test_phase2_5_ck_e2e.py`、`tests/e2e/test_phase3b_1_e2e.py` 与 `tests/e2e/test_phase3b_2_e2e.py` 均通过外部配置 API 动态注入专题配置包并在模块结束时清理元数据，支持重复执行；Phase 3B-1 / 3B-2 的真实 `ALTER TABLE` 列名漂移均包裹在 `try ... finally` 中并在模块清理时兜底还原。所有 E2E 测试已适配 JWT/SSO 登录夹具（`Authorization: Bearer <JWT>`），`test_docker_e2e.py` 的 11 项 Phase 1.5 回归场景、`test_phase2a_e2e.py` 的 12 项 Phase 2A 场景、`test_phase2b_e2e.py` 的 12 项 Phase 2B 场景、`test_phase2_5_ck_e2e.py` 的 8 项 Phase 2.5 场景、`test_phase3b_1_e2e.py` 的 10 项 Phase 3B-1 场景与 `test_phase3b_2_e2e.py` 的 10 项 Phase 3B-2 场景保持 100% 通过。Phase 10A 新增 `test_phase10a_e2e.py` 6 项全栈黑盒场景（实体生命周期/字段分组防呆删除、单轨实体关系派生无跨库边、防重名物理列导入预检、业务口径规则与快照同步、RBAC 与隔离边界静态资源复核）。
