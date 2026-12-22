@@ -25,6 +25,7 @@ from app.security.auth import AuthUser, resolve_auth_user
 from app.observability import observe_llm_latency, observe_query, observe_sql_exec
 from app.services import (
     ai_client,
+    business_rule_engine as rule_engine,
     companion_agg_service,
     diagnosis_service,
     dict_translator,
@@ -816,7 +817,7 @@ def _execute_ready_query(
     dsl_payload = dsl.model_dump(mode="json")
     # 先完成路由：确保 BROKEN 对象在命中热点缓存前即被熔断守卫拦截，
     # 并确定是否存在主备映射故障转移（故障转移结果不复用旧缓存）。
-    plan = route_query(dsl)
+    plan = route_query(dsl, auth_user)
     use_cache = not bool(getattr(plan, "failover_notes", None))
     cache_key = redis_client.build_result_cache_key(
         auth_user.user_id, _cache_role_scope(auth_user), dsl_payload
@@ -1237,8 +1238,26 @@ def _apply_asset_context(
         return
     if plan is not None:
         caliber_card["entity_paths"] = list(getattr(plan, "entity_paths", None) or [])
+        caliber_card["join_strategy"] = str(
+            getattr(plan, "join_strategy", None)
+            or caliber_card.get("join_strategy")
+            or "ANCHOR_JOIN"
+        )
+        caliber_card["join_strategy_reason"] = getattr(
+            plan, "join_strategy_reason", None
+        ) or caliber_card.get("join_strategy_reason")
     elif "entity_paths" not in caliber_card:
         caliber_card["entity_paths"] = []
+    if dsl is not None:
+        raw_rules = getattr(dsl, "triggered_rules", None)
+        if raw_rules:
+            caliber_card["triggered_rules"] = rule_engine.triggered_rules_payload(
+                [
+                    rule_engine.normalize_rule(item) or item
+                    for item in raw_rules
+                    if isinstance(item, dict)
+                ]
+            )
     value_grounding: Any = getattr(dsl, "value_grounding", None) if dsl is not None else None
     if value_grounding is not None:
         if hasattr(value_grounding, "model_dump"):
@@ -1990,6 +2009,7 @@ async def parse_query(
                 parsed_s2sql=s2sql_fields.get("parsed_s2sql"),
                 question=question,
                 limit=dsl.limit,
+                triggered_rules=list(getattr(dsl, "triggered_rules", None) or []) or None,
             )
             compiled = SimpleNamespace(
                 sql=str(translation),
@@ -2010,7 +2030,12 @@ async def parse_query(
                     if dsl.analysis_plan is not None
                     else dsl
                 )
-            plan = route_query(compile_dsl)
+            plan = route_query(
+                compile_dsl,
+                auth_user,
+                triggered_rules=list(getattr(compile_dsl, "triggered_rules", None) or []) or None,
+                question=question,
+            )
             compiled = compile_sql(compile_dsl, plan, auth_user)
             caliber_card = dict(compiled.caliber_card)
             _apply_grounding_notes(caliber_card, grounding.get("notes") or [])
@@ -2675,7 +2700,7 @@ async def stream_ask_events(
                 if dsl.analysis_plan is not None
                 else dsl
             )
-            base_plan = route_query(route_plan_dsl)
+            base_plan = route_query(route_plan_dsl, auth_user)
             route_ms = _duration_ms(route_started)
             base_summary, base_badge, base_tags = _route_stage_payload(base_plan)
             yield "stage", _emit_stage(
@@ -2747,7 +2772,12 @@ async def stream_ask_events(
                 None,
                 ["字段池路由", "防膨胀守卫"],
             )
-            plan = route_query(dsl)
+            plan = route_query(
+                dsl,
+                auth_user,
+                triggered_rules=list(getattr(dsl, "triggered_rules", None) or []) or None,
+                question=question,
+            )
             route_ms = _duration_ms(route_started)
             route_summary, route_badge, route_tags = _route_stage_payload(plan)
             yield "stage", _emit_stage(

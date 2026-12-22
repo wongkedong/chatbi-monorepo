@@ -20,12 +20,14 @@ from typing import Any
 import sqlglot
 
 from app.db.database import get_meta_conn, get_warehouse_ro_conn
-from app.models.dsl import QueryDSL
+from app.models.dsl import FilterCondition, FilterGroup, QueryDSL, TimeRange
 from app.security.auth import AuthError, AuthUser, resolve_auth_user
+from app.services import business_rule_engine as rule_engine
 from app.services import dictionary_service
 from app.services.sql_router import (
     CrossDatasourceJoinError,
     RoutePlan,
+    _check_snapshot_smart_eligible,
     resolve_route_datasource,
 )
 
@@ -337,6 +339,15 @@ def _load_metadata() -> dict[str, Any]:
             }
         except Exception:  # noqa: BLE001 - 向后兼容尚未执行 phase2b 迁移的元数据库
             datasources = {}
+        try:
+            business_rules = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM meta_business_rule ORDER BY rule_type, rule_id"
+                ).fetchall()
+            ]
+        except Exception:  # noqa: BLE001 - 兼容尚未执行 phase10a 迁移的元数据库
+            business_rules = []
     finally:
         conn.close()
 
@@ -354,6 +365,7 @@ def _load_metadata() -> dict[str, Any]:
         "rls_rules": rls_rules,
         "domains": domains,
         "datasources": datasources,
+        "business_rules": business_rules,
     }
 
 
@@ -1719,6 +1731,14 @@ def _build_advanced_caliber_card(
         "dialect": target_dialect,
         "failover_notes": list(getattr(route_plan, "failover_notes", None) or []),
         "entity_paths": list(getattr(route_plan, "entity_paths", None) or []),
+        "triggered_rules": list(
+            getattr(route_plan, "triggered_rules_payload", None) or []
+        ),
+        "join_strategy": str(
+            getattr(route_plan, "join_strategy", "ANCHOR_JOIN") or "ANCHOR_JOIN"
+        ),
+        "join_strategy_reason": getattr(route_plan, "join_strategy_reason", None),
+        "rule_enforcements": getattr(route_plan, "rule_enforcements", None),
     }
 
 
@@ -2549,8 +2569,81 @@ def _get_time_card_range(time_ctx: dict[str, Any]) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _prepare_rule_enforcement(
+    dsl: QueryDSL,
+    meta: dict[str, Any],
+    *,
+    explicit_rules: list[dict[str, Any]] | None = None,
+    question: str | None = None,
+) -> tuple[QueryDSL, list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """解析触发规则并从确定性阶段补齐 DSL 遗漏的强制过滤/默认时间口径。"""
+    pools = meta.get("pools") or {}
+    raw_rules: Any = explicit_rules
+    if raw_rules is None:
+        dsl_rules = getattr(dsl, "triggered_rules", None)
+        raw_rules = list(dsl_rules) if dsl_rules else None
+    resolved_rules = rule_engine.resolve_triggered_rules(
+        raw_rules,
+        meta.get("business_rules") or [],
+        question=str(question or ""),
+        pools=pools,
+    )
+    constraints = rule_engine.extract_rule_constraints(resolved_rules)
+    valid_conditions = [
+        condition
+        for condition in (constraints.get("conditions") or [])
+        if str(condition.get("pool_id") or "") in pools
+    ]
+    existing_conditions = list(dsl.filters.conditions) if dsl.filters is not None else []
+    missing = rule_engine.missing_conditions(valid_conditions, existing_conditions)
+    injected_models: list[FilterCondition] = []
+    for condition in missing:
+        try:
+            injected_models.append(FilterCondition.model_validate(condition))
+        except Exception:  # noqa: BLE001 - 非法规则表达式跳过但在口径说明中告警
+            continue
+    rule_time_range = constraints.get("time_range")
+    applied_time_rule = False
+    effective_time_range = dsl.time_range
+    if isinstance(rule_time_range, dict) and dsl.time_range is None:
+        try:
+            effective_time_range = TimeRange.model_validate(rule_time_range)
+            applied_time_rule = True
+        except Exception:  # noqa: BLE001
+            effective_time_range = dsl.time_range
+    if injected_models or applied_time_rule:
+        payload = dsl.model_dump(mode="json")
+        if injected_models:
+            existing_payload = [
+                item.model_dump(mode="json") for item in existing_conditions
+            ]
+            logic_value: Any = (
+                dsl.filters.logic if dsl.filters is not None else "AND"
+            ) or "AND"
+            if hasattr(logic_value, "value"):
+                logic_value = logic_value.value
+            payload["filters"] = {
+                "logic": str(logic_value).upper(),
+                "conditions": [
+                    *existing_payload,
+                    *[item.model_dump(mode="json") for item in injected_models],
+                ],
+            }
+        if applied_time_rule and effective_time_range is not None:
+            payload["time_range"] = effective_time_range.model_dump(mode="json")
+        effective_dsl = QueryDSL.model_validate(payload)
+    else:
+        effective_dsl = dsl
+    return effective_dsl, resolved_rules, injected_models, applied_time_rule
+
+
 def compile_sql(
-    dsl: QueryDSL, route_plan: RoutePlan, user_id: str | AuthUser
+    dsl: QueryDSL,
+    route_plan: RoutePlan,
+    user_id: str | AuthUser,
+    *,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    question: str | None = None,
 ) -> CompileResult:
     """将标准 DSL 与路由方案编译为可执行 SQL，并产出白盒口径胶囊。"""
     try:
@@ -2568,6 +2661,46 @@ def compile_sql(
     rls_rules: dict[str, dict] = meta["rls_rules"]
     domains: dict[str, dict] = meta.get("domains") or {}
 
+    original_dsl = dsl
+    dsl, resolved_rules, injected_rule_conditions, applied_time_rule = (
+        _prepare_rule_enforcement(
+            dsl,
+            meta,
+            explicit_rules=triggered_rules,
+            question=question,
+        )
+    )
+    existing_condition_count = (
+        len(original_dsl.filters.conditions) if original_dsl.filters is not None else 0
+    )
+    try:
+        setattr(
+            route_plan,
+            "triggered_rules_payload",
+            rule_engine.triggered_rules_payload(resolved_rules),
+        )
+        setattr(
+            route_plan,
+            "rule_enforcements",
+            {
+                "injected_filters": [
+                    {
+                        "pool_id": item.pool_id,
+                        "op": item.op,
+                        "value": list(item.value),
+                    }
+                    for item in injected_rule_conditions
+                ],
+                "injected_time_range": (
+                    dsl.time_range.model_dump(mode="json")
+                    if applied_time_rule and dsl.time_range is not None
+                    else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
     if not route_plan.objects:
         raise CompileError("路由计划未包含任何数据对象")
     # 校验路由对象均为活跃对象
@@ -2577,6 +2710,93 @@ def compile_sql(
             raise CompileError(f"路由对象不存在：{obj_id}")
         if obj.get("status") != "ACTIVE":
             raise CompileError(f"路由对象未启用：{obj_id}")
+
+    # 智能 0-JOIN 安全复验：若路由计划为 SMART_0_JOIN 但当前用户 RLS/触发规则无法下推，则强制回退 Anchor JOIN
+    if (
+        getattr(route_plan, "join_strategy", "") == "SMART_0_JOIN"
+        and getattr(route_plan, "snapshot_object_id", None)
+    ):
+        snapshot_obj_id = str(getattr(route_plan, "snapshot_object_id"))
+        anchor_obj_id = getattr(route_plan, "anchor_object_id", None)
+        base_physical_pools: list[str] = []
+        pool_map_for_check: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in (
+            mapping
+            for mappings in mappings_by_pool.values()
+            for mapping in mappings
+        ):
+            pool_map_for_check[
+                (str(row.get("pool_id") or ""), str(row.get("obj_id") or ""))
+            ] = row
+        for row in (
+            mapping
+            for mappings in mappings_by_pool.values()
+            for mapping in mappings
+        ):
+            if str(row.get("obj_id") or "") == snapshot_obj_id:
+                pool_id = str(row.get("pool_id") or "")
+                if pool_id and pool_id not in base_physical_pools:
+                    base_physical_pools.append(pool_id)
+        for pool_id in getattr(route_plan, "required_pools", None) or []:
+            if (
+                pool_id in pools
+                and _pool_kind(pools.get(pool_id)) != "FORMULA"
+                and pool_id not in base_physical_pools
+            ):
+                base_physical_pools.append(pool_id)
+        eligible, failure = _check_snapshot_smart_eligible(
+            snapshot_obj_id,
+            str(anchor_obj_id) if anchor_obj_id else None,
+            physical_pools=base_physical_pools,
+            mapping_by_pool_obj=pool_map_for_check,
+            objects=objects,
+            rls_rules=rls_rules,
+            auth_user=auth_user,
+            resolved_rules=resolved_rules,
+            datasource_id=str(getattr(route_plan, "datasource_id", "") or "") or None,
+            columns_cache={},
+        )
+        if not eligible:
+            try:
+                from app.services import sql_router as router_module
+
+                route_plan = router_module.route_query(
+                    dsl,
+                    auth_user,
+                    triggered_rules=resolved_rules,
+                )
+            except Exception as exc:  # noqa: BLE001 - 无法安全回退时拒绝编译
+                raise CompileError(
+                    f"智能 0-JOIN 安全复验失败且无法回退 Anchor JOIN：{failure or exc}"
+                ) from exc
+
+    try:
+        setattr(
+            route_plan,
+            "triggered_rules_payload",
+            rule_engine.triggered_rules_payload(resolved_rules),
+        )
+        setattr(
+            route_plan,
+            "rule_enforcements",
+            {
+                "injected_filters": [
+                    {
+                        "pool_id": item.pool_id,
+                        "op": item.op,
+                        "value": list(item.value),
+                    }
+                    for item in injected_rule_conditions
+                ],
+                "injected_time_range": (
+                    dsl.time_range.model_dump(mode="json")
+                    if applied_time_rule and dsl.time_range is not None
+                    else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
     # 跨物理数据源守卫与目标方言解析（同一查询仅允许单物理数据源）
     datasource_id, target_dialect, datasource_name = resolve_route_datasource(
@@ -2847,6 +3067,7 @@ def compile_sql(
                 "original_values": original_values,
                 "translated_values": translated_values,
                 "target": target,
+                **({"source": "RULE"} if filter_index >= existing_condition_count else {}),
             }
         )
 
@@ -2967,6 +3188,34 @@ def compile_sql(
     domain_name = "、".join(domain_names) if domain_names else None
 
     # ---------------- 白盒口径胶囊 ----------------
+    rule_notes = list(time_ctx["notes"])
+    rule_enforcements: dict[str, Any] = {
+        "injected_filters": [
+            {
+                "pool_id": item.pool_id,
+                "op": item.op,
+                "value": list(item.value),
+            }
+            for item in injected_rule_conditions
+        ],
+        "injected_time_range": (
+            dsl.time_range.model_dump(mode="json")
+            if applied_time_rule and dsl.time_range is not None
+            else None
+        ),
+    }
+    if injected_rule_conditions:
+        rule_notes.append(
+            "已按命中的业务口径规则自动补齐过滤条件："
+            + "、".join(
+                f"{item.pool_id} {item.op} {list(item.value)}"
+                for item in injected_rule_conditions
+            )
+        )
+    if applied_time_rule:
+        rule_notes.append("已按默认防坑口径规则自动注入默认时间范围")
+    join_strategy = str(getattr(route_plan, "join_strategy", "ANCHOR_JOIN") or "ANCHOR_JOIN")
+    join_strategy_reason = getattr(route_plan, "join_strategy_reason", None)
     caliber_card: dict[str, Any] = {
         "sources": [objects[obj_id]["obj_name"] for obj_id in route_plan.objects],
         "source_object_ids": list(route_plan.objects),
@@ -2977,7 +3226,7 @@ def compile_sql(
         "applied_filters": applied_filters,
         "rls_scope": rls_scope,
         "limit": effective_limit,
-        "notes": list(time_ctx["notes"]),
+        "notes": rule_notes,
         "domain_name": domain_name,
         "grounding_notes": [],
         "editable_filters": editable_filters,
@@ -2996,6 +3245,10 @@ def compile_sql(
         "dialect": target_dialect,
         "failover_notes": list(getattr(route_plan, "failover_notes", None) or []),
         "entity_paths": list(getattr(route_plan, "entity_paths", None) or []),
+        "triggered_rules": rule_engine.triggered_rules_payload(resolved_rules),
+        "join_strategy": join_strategy,
+        "join_strategy_reason": join_strategy_reason,
+        "rule_enforcements": rule_enforcements,
     }
 
     return CompileResult(

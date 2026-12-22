@@ -51,6 +51,30 @@ class ParseRequest(BaseModel):
         return _validate_sc_votes(value)
 
 
+class CaliberCard(BaseModel):
+    """《人话版取数说明书》后端契约（兼容前端 dict 透出，新增规则与关联策略字段）。"""
+
+    model_config = {"extra": "allow"}
+
+    sources: list[str] = Field(default_factory=list)
+    source_object_ids: list[str] = Field(default_factory=list)
+    is_downgraded: bool = False
+    downgrade_reason: str | None = None
+    effective_date: str | None = None
+    time_range: dict[str, Any] | None = None
+    applied_filters: list[dict[str, Any]] = Field(default_factory=list)
+    rls_scope: str = "ALL"
+    limit: int = 1000
+    notes: list[str] = Field(default_factory=list)
+    domain_name: str | None = None
+    triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
+    join_strategy: str = "ANCHOR_JOIN"
+    join_strategy_reason: str | None = None
+    dialect: str | None = None
+    datasource_id: str | None = None
+    datasource_name: str | None = None
+
+
 class ParseArtifact(BaseModel):
     """persisted query_parse_artifact 记录视图（内部/测试复用）。"""
 

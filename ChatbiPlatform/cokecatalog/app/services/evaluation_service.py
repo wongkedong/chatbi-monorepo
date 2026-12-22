@@ -505,7 +505,7 @@ def _sql_compile_dryrun(predicted: Any) -> tuple[bool, str]:
     except ValidationError as exc:
         return False, f"预测 DSL 结构校验失败：{exc.errors()[:1]}"
     try:
-        plan = route_query(dsl)
+        plan = route_query(dsl, "admin")
         compile_sql(dsl, plan, "admin")
     except Exception as exc:  # noqa: BLE001 - 编译失败记录为不通过
         return False, str(exc)

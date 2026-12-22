@@ -19,8 +19,10 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.db.database import get_meta_conn
+from app.db.database import get_meta_conn, get_warehouse_ro_conn
 from app.models.dsl import QueryDSL
+from app.security.auth import AuthError, AuthUser, resolve_auth_user
+from app.services import business_rule_engine as rule_engine
 
 # 当前版本支持的关联基数（正式支持 N:M，由编译器先聚合防膨胀）
 _SUPPORTED_CARDINALITIES = {"1:1", "1:N", "N:1", "N:M"}
@@ -150,6 +152,10 @@ class RoutePlan:
     failover_notes: list[dict[str, Any]] = field(default_factory=list)
     effective_mappings: dict[str, dict[str, Any]] = field(default_factory=dict)
     entity_paths: list[dict[str, Any]] = field(default_factory=list)
+    join_strategy: str = "ANCHOR_JOIN"
+    join_strategy_reason: str | None = None
+    snapshot_object_id: str | None = None
+    anchor_object_id: str | None = None
 
     @property
     def selected_objects(self) -> list[str]:
@@ -561,6 +567,275 @@ def _build_degraded_pools_payload(
 _CARDINALITY_INVERSE = {"1:1": "1:1", "1:N": "N:1", "N:1": "1:N", "N:M": "N:M"}
 _BINDING_ROLE_ORDER = {"ANCHOR": 0, "SNAPSHOT": 1, "WIDE_COPY": 2}
 
+SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SQL_FILTER_KEYWORDS = {
+    "in",
+    "not",
+    "and",
+    "or",
+    "is",
+    "null",
+    "like",
+    "ilike",
+    "between",
+    "true",
+    "false",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "coalesce",
+    "lower",
+    "upper",
+    "cast",
+    "as",
+    "distinct",
+    "param",
+}
+
+
+def _resolve_auth_user_safe(user_id: str | AuthUser | None) -> AuthUser:
+    if isinstance(user_id, AuthUser):
+        return user_id
+    if user_id is None or str(user_id).strip() == "":
+        return resolve_auth_user("admin")
+    try:
+        return resolve_auth_user(str(user_id))
+    except AuthError as exc:
+        raise RoutingError(f"未知用户身份：{user_id!r}") from exc
+
+
+def _rule_bypasses_rls(rule: dict[str, Any], auth_user: AuthUser) -> bool:
+    roles = {str(role).strip().upper() for role in auth_user.roles if str(role).strip()}
+    bypass = {
+        str(role).strip().upper()
+        for role in _parse_text_list(rule.get("allow_bypass_roles"))
+    }
+    return bool(roles & bypass)
+
+
+def _parse_rls_filter_columns(rule: dict[str, Any]) -> set[str]:
+    expr = str(rule.get("filter_expr") or "")
+    if not expr.strip():
+        return set()
+    cleaned = re.sub(r"'(?:[^']|'')*'", " ", expr)
+    cleaned = re.sub(r":[A-Za-z_][A-Za-z0-9_]*", " :param ", cleaned)
+    columns: set[str] = set()
+    for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", cleaned):
+        lowered = token.lower()
+        if lowered in _SQL_FILTER_KEYWORDS:
+            continue
+        columns.add(lowered)
+    return columns
+
+
+def _parse_select_columns_from_template(template: str) -> set[str] | None:
+    """解析 sql_template 中显式 SELECT 列；SELECT * 或无法判定时返回 None。"""
+    text = re.sub(r"/\*.*?\*/", " ", str(template or ""), flags=re.S)
+    match = re.search(r"\bselect\b(.*?)\bfrom\b", text, flags=re.I | re.S)
+    if not match:
+        return None
+    select_part = match.group(1).strip()
+    if not select_part or "*" in select_part:
+        return None
+    parts: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in select_part:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        if char == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    if current:
+        parts.append("".join(current))
+    columns: set[str] = set()
+    for raw_part in parts:
+        part = raw_part.strip()
+        if not part:
+            continue
+        part = re.sub(r"^(?:distinct|all)\s+", "", part, flags=re.I).strip()
+        part = re.split(r"\s+as\s+", part, maxsplit=1, flags=re.I)[0].strip()
+        tokens = part.split()
+        token = tokens[0] if tokens else ""
+        if "(" in token or token in {
+            "case",
+            "cast",
+            "coalesce",
+            "nullif",
+        }:
+            continue
+        token = token.strip('"')
+        if "." in token:
+            token = token.rsplit(".", 1)[-1].strip('"')
+        if SQL_IDENTIFIER_RE.match(token):
+            columns.add(token.lower())
+    return columns if columns else None
+
+
+def _load_object_physical_columns(
+    obj_id: str,
+    obj: dict[str, Any],
+    datasource_id: str | None = None,
+    cache: dict[tuple[str, str], set[str]] | None = None,
+) -> set[str]:
+    table_name = str(obj.get("table_name") or "").strip()
+    cache_key = (obj_id, table_name.lower())
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+    columns: set[str] = set()
+    for field in ("physical_columns", "columns", "column_names"):
+        raw = obj.get(field)
+        if isinstance(raw, (list, tuple, set)):
+            columns.update(str(item).strip().lower() for item in raw if str(item).strip())
+        elif isinstance(raw, str) and raw.strip():
+            columns.update(
+                item.strip().lower()
+                for item in raw.split(",")
+                if item.strip()
+            )
+    if not columns:
+        parsed = _parse_select_columns_from_template(str(obj.get("sql_template") or ""))
+        if parsed is not None:
+            columns = parsed
+    if not columns and table_name:
+        try:
+            conn = get_warehouse_ro_conn()
+            try:
+                rows = conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE lower(table_name) = lower(%s)",
+                    (table_name,),
+                ).fetchall()
+            finally:
+                conn.close()
+            columns = {
+                str(row["column_name"] if isinstance(row, dict) else row[0]).strip().lower()
+                for row in rows or []
+                if str(row["column_name"] if isinstance(row, dict) else row[0]).strip()
+            }
+        except Exception:  # noqa: BLE001 - 元仓不可用时按未知列处理（安全回退 ANCHOR_JOIN）
+            columns = set()
+    if cache is not None:
+        cache[cache_key] = set(columns)
+    return columns
+
+
+def _rls_requirements_for_object(
+    obj: dict[str, Any],
+    rls_rules: dict[str, dict[str, Any]],
+    auth_user: AuthUser,
+) -> tuple[list[str], set[str], str | None]:
+    """返回 (生效策略列表, 所需物理列集合, 错误原因)。"""
+    policy_key = str(obj.get("rls_policy_key") or "").strip()
+    if not policy_key:
+        return [], set(), None
+    rule = rls_rules.get(policy_key)
+    if rule is None:
+        return [], set(), f"RLS 策略不存在或未启用：{policy_key}"
+    if not bool(rule.get("is_active", True)) or str(rule.get("status") or "ACTIVE").upper() != "ACTIVE":
+        return [], set(), f"RLS 策略未激活：{policy_key}"
+    if _rule_bypasses_rls(rule, auth_user):
+        return [], set(), None
+    columns = _parse_rls_filter_columns(rule)
+    return [policy_key], columns, None
+
+
+def _rules_missing_on_snapshot(
+    resolved_rules: list[dict[str, Any]],
+    snapshot_obj_id: str,
+    mapping_by_pool_obj: dict[tuple[str, str], dict[str, Any]],
+) -> str | None:
+    for rule in resolved_rules or []:
+        rule_type = str(rule.get("rule_type") or "").upper()
+        if rule_type not in {"NAMED_FILTER", "DEFAULT_SCOPE"}:
+            continue
+        constraints = rule_engine.extract_rule_constraints([rule])
+        for condition in constraints.get("conditions") or []:
+            pool_id = str(condition.get("pool_id") or "")
+            mapping = mapping_by_pool_obj.get((pool_id, snapshot_obj_id))
+            if mapping is None or not str(mapping.get("field_name") or "").strip():
+                return f"规则 {rule.get('rule_id')} 依赖字段 {pool_id} 在快照对象 {snapshot_obj_id} 上无映射"
+        time_range = constraints.get("time_range")
+        if isinstance(time_range, dict) and time_range.get("time_pool_id"):
+            time_pool = str(time_range.get("time_pool_id"))
+            mapping = mapping_by_pool_obj.get((time_pool, snapshot_obj_id))
+            if mapping is None or not str(mapping.get("field_name") or "").strip():
+                return f"规则 {rule.get('rule_id')} 默认时间字段 {time_pool} 在快照对象 {snapshot_obj_id} 上无映射"
+    return None
+
+
+def _check_snapshot_smart_eligible(
+    snapshot_obj_id: str,
+    anchor_obj_id: str | None,
+    *,
+    physical_pools: list[str],
+    mapping_by_pool_obj: dict[tuple[str, str], dict[str, Any]],
+    objects: dict[str, dict[str, Any]],
+    rls_rules: dict[str, dict[str, Any]],
+    auth_user: AuthUser,
+    resolved_rules: list[dict[str, Any]],
+    datasource_id: str | None,
+    columns_cache: dict[tuple[str, str], set[str]],
+) -> tuple[bool, str | None]:
+    # 条件 1：全部查询字段（含规则引用的结构化过滤字段）在快照对象上有有效映射
+    for pool_id in physical_pools:
+        mapping = mapping_by_pool_obj.get((pool_id, snapshot_obj_id))
+        if mapping is None or not str(mapping.get("field_name") or "").strip():
+            return False, f"字段池 {pool_id} 在快照对象 {snapshot_obj_id} 上缺少有效物理映射"
+
+    snapshot_obj = objects.get(snapshot_obj_id) or {}
+    anchor_obj = objects.get(anchor_obj_id) if anchor_obj_id else None
+
+    # 条件 2：当前用户生效的 RLS 列在快照对象上存在且语义等价
+    snapshot_policies, snapshot_columns_needed, snapshot_error = (
+        _rls_requirements_for_object(snapshot_obj, rls_rules, auth_user)
+    )
+    if snapshot_error:
+        return False, snapshot_error
+    if isinstance(anchor_obj, dict):
+        anchor_policies, anchor_columns, anchor_error = _rls_requirements_for_object(
+            anchor_obj, rls_rules, auth_user
+        )
+        if anchor_error:
+            return False, anchor_error
+        if set(anchor_policies) != set(snapshot_policies):
+            return (
+                False,
+                "主表与快照对象的 RLS 策略不一致，无法语义等价下推",
+            )
+    else:
+        anchor_columns = set()
+    required_rls_columns = set(anchor_columns) | set(snapshot_columns_needed)
+    if required_rls_columns:
+        snapshot_physical_columns = _load_object_physical_columns(
+            snapshot_obj_id,
+            snapshot_obj,
+            datasource_id,
+            columns_cache,
+        )
+        if not snapshot_physical_columns:
+            return False, "快照对象物理列未知，无法确认 RLS 列可下推"
+        missing_rls = sorted(required_rls_columns - snapshot_physical_columns)
+        if missing_rls:
+            return (
+                False,
+                f"RLS 依赖列 {missing_rls} 在快照对象 {snapshot_obj_id} 上不存在",
+            )
+
+    # 条件 3：本次触发的 NAMED_FILTER / DEFAULT_SCOPE 所需列均在快照对象上存在
+    missing_rule = _rules_missing_on_snapshot(
+        resolved_rules, snapshot_obj_id, mapping_by_pool_obj
+    )
+    if missing_rule:
+        return False, missing_rule
+    return True, None
+
 
 def _invert_cardinality(cardinality: Any) -> str:
     text = str(cardinality or "1:1").strip().upper()
@@ -634,6 +909,11 @@ def _route_by_entity_graph(
     entities: dict[str, dict[str, Any]],
     bindings: list[dict[str, Any]],
     entity_relations: list[dict[str, Any]],
+    *,
+    auth_user: AuthUser | None = None,
+    rls_rules: dict[str, dict[str, Any]] | None = None,
+    resolved_rules: list[dict[str, Any]] | None = None,
+    physical_columns_cache: dict[tuple[str, str], set[str]] | None = None,
 ) -> RoutePlan | None:
     """双层下降路由器：实体图白名单校验 + 严格单库守卫 + 1:N 锚点确定性下降。"""
     # 0) 若存在旧字段池未绑定 entity_id，平滑回退原有对象路由（100% 向后兼容）
@@ -921,6 +1201,92 @@ def _route_by_entity_graph(
             )
         bindings_by_entity_ds[entity_id] = items
 
+    # Phase 10B 智能 0-JOIN 物理选表决策器：单一实体且查询列可由快照对象完整承载时免连主表
+    auth_user_resolved = auth_user or resolve_auth_user("admin")
+    rule_list = list(resolved_rules or [])
+    columns_cache = physical_columns_cache if physical_columns_cache is not None else {}
+    rls_map = rls_rules or {}
+    smart_failure_reason: str | None = None
+    if len(required_entities) == 1:
+        entity_id = required_entities[0]
+        ds_bindings = bindings_by_entity_ds.get(entity_id, {})
+        anchor_binding = _anchor_binding(entity_id, chosen_ds)
+        anchor_obj_id = (
+            str(anchor_binding.get("object_id") or "")
+            if anchor_binding is not None
+            else None
+        )
+        if anchor_obj_id and anchor_obj_id not in ds_bindings:
+            anchor_obj_id = None
+        smart_candidates: list[str] = []
+        for obj_id, binding in ds_bindings.items():
+            role = str(binding.get("binding_role") or "").upper()
+            if role != "SNAPSHOT":
+                continue
+            eligible, failure = _check_snapshot_smart_eligible(
+                obj_id,
+                anchor_obj_id,
+                physical_pools=physical_pools,
+                mapping_by_pool_obj=mapping_by_pool_obj,
+                objects=healthy_objects,
+                rls_rules=rls_map,
+                auth_user=auth_user_resolved,
+                resolved_rules=rule_list,
+                datasource_id=chosen_ds,
+                columns_cache=columns_cache,
+            )
+            if eligible:
+                smart_candidates.append(obj_id)
+            elif smart_failure_reason is None:
+                smart_failure_reason = failure
+        if smart_candidates:
+            best_snapshot = sorted(
+                smart_candidates,
+                key=lambda obj_id: (
+                    int(healthy_objects[obj_id].get("layer_weight") or 10),
+                    str(ds_bindings.get(obj_id, {}).get("binding_id") or 0),
+                    obj_id,
+                ),
+            )[0]
+            effective_smart: dict[str, dict[str, Any]] = {}
+            for pool_id in physical_pools:
+                mapping_row = mapping_by_pool_obj.get((pool_id, best_snapshot)) or {}
+                effective_smart[pool_id] = {
+                    "obj_id": best_snapshot,
+                    "field_name": str(mapping_row.get("field_name") or ""),
+                    "mapping_id": mapping_row.get("mapping_id"),
+                }
+            ds_id, dialect, ds_name = resolve_route_datasource(
+                healthy_objects, [best_snapshot], datasources
+            )
+            return RoutePlan(
+                required_pools=expanded_pools,
+                objects=[best_snapshot],
+                joins=[],
+                is_downgraded=True,
+                downgrade_reason=(
+                    f"智能 0-JOIN 命中：快照对象 {best_snapshot} 完整覆盖查询列、"
+                    "RLS 隔离列与默认规则列，自动降级为 0-JOIN 查询，免除主表冗余关联"
+                ),
+                primary_objects=[best_snapshot],
+                requires_pre_agg=False,
+                fact_objects=[],
+                fact_group_keys={},
+                estimated_cost=float(
+                    int(healthy_objects[best_snapshot].get("layer_weight") or 10)
+                ),
+                datasource_id=ds_id,
+                dialect=dialect,
+                datasource_name=ds_name,
+                failover_notes=[],
+                effective_mappings=effective_smart,
+                entity_paths=entity_paths,
+                join_strategy="SMART_0_JOIN",
+                join_strategy_reason="已启用智能单表优化，免除主表冗余关联",
+                snapshot_object_id=best_snapshot,
+                anchor_object_id=anchor_obj_id,
+            )
+
     # 3) Step 3：1:N 锚点确定性下降
     # 3.1 字段池分配：优先主映射对象，其次按 ANCHOR/SNAPSHOT/WIDE_COPY 与层权重确定性选择
     pool_assignment: dict[str, dict[str, Any]] = {}
@@ -961,6 +1327,24 @@ def _route_by_entity_graph(
                     obj_id,
                 ),
             )[0]
+        # ANCHOR_JOIN 模式下主表业务键统一优先取自 ANCHOR 主表
+        anchor_binding_for_entity = _anchor_binding(entity_id, chosen_ds)
+        if anchor_binding_for_entity is not None:
+            anchor_candidate_obj = str(anchor_binding_for_entity.get("object_id") or "")
+            anchor_bk_col = str(
+                anchor_binding_for_entity.get("business_key_col") or ""
+            ).strip()
+            anchor_mapping_row = mapping_by_pool_obj.get(
+                (pool_id, anchor_candidate_obj)
+            )
+            if (
+                anchor_candidate_obj in ds_bindings
+                and anchor_mapping_row is not None
+                and str(anchor_mapping_row.get("field_name") or "").strip()
+                == anchor_bk_col
+                and anchor_bk_col
+            ):
+                chosen_obj = anchor_candidate_obj
         mapping_row = mapping_by_pool_obj.get((pool_id, chosen_obj))
         if mapping_row is None:
             raise RoutingError(f"字段池 {pool_id} 在对象 {chosen_obj} 上缺少有效物理映射")
@@ -982,34 +1366,65 @@ def _route_by_entity_graph(
             single_candidates,
             key=lambda obj_id: (int(healthy_objects[obj_id].get("layer_weight") or 10), obj_id),
         )[0]
-        effective_single: dict[str, dict[str, Any]] = {}
-        for pool_id in physical_pools:
-            mapping_row = mapping_by_pool_obj.get((pool_id, best_obj)) or {}
-            effective_single[pool_id] = {
-                "obj_id": best_obj,
-                "field_name": str(mapping_row.get("field_name") or ""),
-                "mapping_id": mapping_row.get("mapping_id"),
-            }
-        ds_id, dialect, ds_name = resolve_route_datasource(
-            healthy_objects, [best_obj], datasources
+        anchor_binding_for_single = None
+        if len(required_entities) == 1:
+            anchor_binding_for_single = _anchor_binding(required_entities[0], chosen_ds)
+        anchor_obj_for_single = (
+            str(anchor_binding_for_single.get("object_id") or "")
+            if anchor_binding_for_single is not None
+            else None
         )
-        return RoutePlan(
-            required_pools=expanded_pools,
-            objects=[best_obj],
-            joins=[],
-            is_downgraded=True,
-            downgrade_reason=(
-                f"单表最小覆盖命中：对象 {best_obj} 覆盖全部字段池，自动降级为 0-JOIN 查询"
-            ),
-            primary_objects=[best_obj],
-            estimated_cost=float(int(healthy_objects[best_obj].get("layer_weight") or 10)),
-            datasource_id=ds_id,
-            dialect=dialect,
-            datasource_name=ds_name,
-            failover_notes=[],
-            effective_mappings=effective_single,
-            entity_paths=entity_paths,
+        single_eligible, single_failure = _check_snapshot_smart_eligible(
+            best_obj,
+            anchor_obj_for_single,
+            physical_pools=physical_pools,
+            mapping_by_pool_obj=mapping_by_pool_obj,
+            objects=healthy_objects,
+            rls_rules=rls_map,
+            auth_user=auth_user_resolved,
+            resolved_rules=rule_list,
+            datasource_id=chosen_ds,
+            columns_cache=columns_cache,
         )
+        if single_eligible:
+            effective_single: dict[str, dict[str, Any]] = {}
+            for pool_id in physical_pools:
+                mapping_row = mapping_by_pool_obj.get((pool_id, best_obj)) or {}
+                effective_single[pool_id] = {
+                    "obj_id": best_obj,
+                    "field_name": str(mapping_row.get("field_name") or ""),
+                    "mapping_id": mapping_row.get("mapping_id"),
+                }
+            ds_id, dialect, ds_name = resolve_route_datasource(
+                healthy_objects, [best_obj], datasources
+            )
+            return RoutePlan(
+                required_pools=expanded_pools,
+                objects=[best_obj],
+                joins=[],
+                is_downgraded=True,
+                downgrade_reason=(
+                    f"智能 0-JOIN 命中：快照对象 {best_obj} 完整覆盖查询列、"
+                    "RLS 隔离列与默认规则列，自动降级为 0-JOIN 查询，免除主表冗余关联"
+                ),
+                primary_objects=[best_obj],
+                requires_pre_agg=False,
+                fact_objects=[],
+                fact_group_keys={},
+                estimated_cost=float(int(healthy_objects[best_obj].get("layer_weight") or 10)),
+                datasource_id=ds_id,
+                dialect=dialect,
+                datasource_name=ds_name,
+                failover_notes=[],
+                effective_mappings=effective_single,
+                entity_paths=entity_paths,
+                join_strategy="SMART_0_JOIN",
+                join_strategy_reason="已启用智能单表优化，免除主表冗余关联",
+                snapshot_object_id=best_obj,
+                anchor_object_id=anchor_obj_for_single,
+            )
+        if smart_failure_reason is None:
+            smart_failure_reason = single_failure
 
     def _binding_for(entity_id: str, obj_id: str) -> dict[str, Any]:
         binding = binding_by_entity_obj.get((entity_id, obj_id))
@@ -1428,6 +1843,20 @@ def _route_by_entity_graph(
         _JOIN_HOP_COST * len(joins)
         + sum(int(healthy_objects[obj_id].get("layer_weight") or 10) for obj_id in persisted_objects)
     )
+    is_single_entity = len(required_entities) == 1
+    join_strategy = "ANCHOR_JOIN" if is_single_entity else "MULTI_ENTITY_JOIN"
+    if is_single_entity:
+        strategy_reason = (
+            "主表 Anchor 锚定关联，按唯一业务键取主表产品代码"
+            + (f"（{smart_failure_reason}）" if smart_failure_reason else "")
+        )
+    else:
+        strategy_reason = "跨实体安全关联，已通过实体关系白名单校验"
+    resolved_anchor_obj: str | None = None
+    if required_entities:
+        anchor_for_result = _anchor_binding(required_entities[0], chosen_ds)
+        if anchor_for_result is not None:
+            resolved_anchor_obj = str(anchor_for_result.get("object_id") or "")
     return RoutePlan(
         required_pools=expanded_pools,
         objects=persisted_objects,
@@ -1445,11 +1874,22 @@ def _route_by_entity_graph(
         failover_notes=[],
         effective_mappings={pool_id: pool_assignment[pool_id] for pool_id in physical_pools},
         entity_paths=entity_paths,
+        join_strategy=join_strategy,
+        join_strategy_reason=strategy_reason,
+        snapshot_object_id=None,
+        anchor_object_id=resolved_anchor_obj,
     )
 
 
-def route_query(dsl: QueryDSL) -> RoutePlan:
-    """根据 DSL 与 PostgreSQL 元数据动态计算最优路由方案。"""
+def route_query(
+    dsl: QueryDSL,
+    user_id: str | AuthUser | None = None,
+    *,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    question: str | None = None,
+) -> RoutePlan:
+    """根据 DSL 与 PostgreSQL 元数据动态计算最优路由方案（含智能 0-JOIN 决策）。"""
+    auth_user = _resolve_auth_user_safe(user_id)
     original_pools = dsl.collect_pool_ids()
     if not original_pools:
         raise RoutingError("查询未涉及任何字段池")
@@ -1511,11 +1951,54 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
             entities = {}
             bindings = []
             entity_relations = []
+        try:
+            rls_rule_rows = [
+                dict(row)
+                for row in conn.execute("SELECT * FROM meta_rls_rule").fetchall()
+            ]
+        except Exception:  # noqa: BLE001 - 兼容旧元数据库
+            rls_rule_rows = []
+        try:
+            business_rule_rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM meta_business_rule ORDER BY rule_type, rule_id"
+                ).fetchall()
+            ]
+        except Exception:  # noqa: BLE001 - 兼容尚未执行 phase10a 迁移的元数据库
+            business_rule_rows = []
     finally:
         conn.close()
 
-    # 1. 字段池校验 + 公式依赖递归展开
-    expanded_pools, physical_pools = _expand_required_pools(original_pools, pools)
+    rls_rules = {
+        str(row.get("policy_key") or ""): row
+        for row in rls_rule_rows
+        if str(row.get("policy_key") or "").strip()
+    }
+    db_rules = rule_engine.normalize_rules(business_rule_rows)
+    raw_triggered: Any = triggered_rules
+    if raw_triggered is None:
+        dsl_triggered = getattr(dsl, "triggered_rules", None)
+        raw_triggered = dsl_triggered if dsl_triggered else None
+    resolved_rules = rule_engine.resolve_triggered_rules(
+        raw_triggered,
+        db_rules,
+        question=str(question or ""),
+        pools=pools,
+    )
+    rule_pool_ids = [
+        pool_id
+        for pool_id in rule_engine.referenced_pool_ids(resolved_rules)
+        if pool_id in pools
+    ]
+    routing_pools = list(original_pools)
+    for pool_id in rule_pool_ids:
+        if pool_id not in routing_pools:
+            routing_pools.append(pool_id)
+
+    # 1. 字段池校验 + 公式依赖递归展开（含触发规则引用的字段池）
+    expanded_pools, physical_pools = _expand_required_pools(routing_pools, pools)
+    physical_columns_cache: dict[tuple[str, str], set[str]] = {}
 
     # Phase 7B 双层下降路由：字段池均已归属业务实体时启用实体图校验 + 严格单库 + 1:N 锚点下降
     entity_plan = _route_by_entity_graph(
@@ -1530,6 +2013,10 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
         entities,
         bindings,
         entity_relations,
+        auth_user=auth_user,
+        rls_rules=rls_rules,
+        resolved_rules=resolved_rules,
+        physical_columns_cache=physical_columns_cache,
     )
     if entity_plan is not None:
         return entity_plan
@@ -1639,7 +2126,12 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
         if obj_id not in primary_objects:
             primary_objects.append(obj_id)
 
-    # 3. 单表最小覆盖检测（0-JOIN 优解，口径锁校验：HARD 字段池主映射必须落在本表）
+    # 3. 单表最小覆盖检测（0-JOIN 优解，口径锁校验 + 智能 0-JOIN 三条件校验）
+    mapping_by_pool_obj_legacy = {
+        (str(m.get("pool_id") or ""), str(m.get("obj_id") or "")): m
+        for m in mapping_rows
+        if m.get("pool_id") and m.get("obj_id") in healthy_objects
+    }
     single_candidates = set.intersection(
         *(coverage_by_pool[p] for p in physical_pools)
     )
@@ -1647,9 +2139,26 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
         p for p in physical_pools if pools[p].get("lock_level") == "HARD"
     ]
     valid_single: list[str] = []
+    smart_failure_reason: str | None = None
     for obj_id in single_candidates:
-        if all(primary_by_pool[p] == obj_id for p in hard_pools):
+        if not all(primary_by_pool[p] == obj_id for p in hard_pools):
+            continue
+        eligible, failure = _check_snapshot_smart_eligible(
+            obj_id,
+            None,
+            physical_pools=physical_pools,
+            mapping_by_pool_obj=mapping_by_pool_obj_legacy,
+            objects=healthy_objects,
+            rls_rules=rls_rules,
+            auth_user=auth_user,
+            resolved_rules=resolved_rules,
+            datasource_id=str(healthy_objects[obj_id].get("datasource_id") or "") or None,
+            columns_cache=physical_columns_cache,
+        )
+        if eligible:
             valid_single.append(obj_id)
+        elif smart_failure_reason is None:
+            smart_failure_reason = failure
 
     if valid_single:
         best_obj = sorted(
@@ -1659,14 +2168,30 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
         ds_id, dialect, ds_name = resolve_route_datasource(
             healthy_objects, [best_obj], datasources
         )
+        single_effective = {
+            pool_id: {
+                "obj_id": best_obj,
+                "field_name": str(
+                    (mapping_by_pool_obj_legacy.get((pool_id, best_obj)) or {}).get(
+                        "field_name"
+                    )
+                    or effective_mappings.get(pool_id, {}).get("field_name")
+                    or ""
+                ),
+                "mapping_id": (
+                    mapping_by_pool_obj_legacy.get((pool_id, best_obj)) or {}
+                ).get("mapping_id"),
+            }
+            for pool_id in physical_pools
+        }
         return RoutePlan(
             required_pools=expanded_pools,
             objects=[best_obj],
             joins=[],
             is_downgraded=True,
             downgrade_reason=(
-                f"单表最小覆盖命中：对象 {best_obj} 覆盖全部字段池且满足 HARD 主映射锁，"
-                "自动降级为 0-JOIN 查询"
+                f"智能 0-JOIN 命中：对象 {best_obj} 覆盖全部字段池且满足 HARD 主映射锁，"
+                "自动降级为 0-JOIN 查询（已启用智能单表优化，免除主表冗余关联）"
             ),
             primary_objects=primary_objects,
             estimated_cost=float(int(healthy_objects[best_obj].get("layer_weight") or 10)),
@@ -1674,7 +2199,11 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
             dialect=dialect,
             datasource_name=ds_name,
             failover_notes=failover_notes,
-            effective_mappings=effective_mappings,
+            effective_mappings=single_effective,
+            join_strategy="SMART_0_JOIN",
+            join_strategy_reason="已启用智能单表优化，免除主表冗余关联",
+            snapshot_object_id=best_obj,
+            anchor_object_id=None,
         )
 
     # 4. 多表近似 Steiner Tree 代价寻路
@@ -1709,6 +2238,34 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
             f"数据对象拓扑无法连通或无法覆盖全部字段池：目标对象 {primary_objects}"
         )
     selected_nodes, estimated_cost = selection
+    force_non_smart = False
+    if len(selected_nodes) == 1:
+        only_obj = next(iter(selected_nodes))
+        eligible, failure = _check_snapshot_smart_eligible(
+            only_obj,
+            None,
+            physical_pools=physical_pools,
+            mapping_by_pool_obj=mapping_by_pool_obj_legacy,
+            objects=healthy_objects,
+            rls_rules=rls_rules,
+            auth_user=auth_user,
+            resolved_rules=resolved_rules,
+            datasource_id=str(healthy_objects[only_obj].get("datasource_id") or "") or None,
+            columns_cache=physical_columns_cache,
+        )
+        if not eligible:
+            force_non_smart = True
+            smart_failure_reason = failure
+            anchor_candidates = [
+                str(binding.get("object_id") or "")
+                for binding in bindings
+                if str(binding.get("binding_role") or "").upper() == "ANCHOR"
+                and str(binding.get("object_id") or "") in healthy_objects
+                and str(healthy_objects[str(binding.get("object_id"))].get("datasource_id") or "")
+                == str(healthy_objects[only_obj].get("datasource_id") or "")
+            ]
+            if anchor_candidates:
+                selected_nodes = set(selected_nodes) | {sorted(anchor_candidates)[0]}
     root = next(
         (primary_by_pool[p] for p in physical_pools if primary_by_pool[p] in selected_nodes),
         sorted(selected_nodes)[0],
@@ -1721,12 +2278,37 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
     requires_pre_agg, fact_objects, fact_group_keys = _compute_aggregation_plan(
         dsl, pools, objects_order, joins, mapping_rows, healthy_objects
     )
+    effective_outer = dict(effective_mappings)
+    if len(objects_order) > 1:
+        # ANCHOR_JOIN 模式下业务键统一优先取自主表（主映射）物理映射
+        for pool_id in physical_pools:
+            anchor_mapping = next(
+                (
+                    m
+                    for m in mapping_rows
+                    if str(m.get("pool_id") or "") == pool_id
+                    and bool(m.get("is_primary"))
+                    and str(m.get("obj_id") or "") in objects_order
+                ),
+                None,
+            )
+            if anchor_mapping is not None:
+                effective_outer[pool_id] = {
+                    "obj_id": str(anchor_mapping["obj_id"]),
+                    "field_name": str(anchor_mapping.get("field_name") or ""),
+                    "mapping_id": anchor_mapping.get("mapping_id"),
+                }
+    is_smart = len(objects_order) == 1 and not force_non_smart
     return RoutePlan(
         required_pools=expanded_pools,
         objects=objects_order,
         joins=joins,
-        is_downgraded=False,
-        downgrade_reason=None,
+        is_downgraded=is_smart,
+        downgrade_reason=(
+            f"智能 0-JOIN 命中：对象 {objects_order[0]} 自动降级为 0-JOIN 查询"
+            if is_smart
+            else None
+        ),
         primary_objects=primary_objects,
         requires_pre_agg=requires_pre_agg,
         fact_objects=fact_objects,
@@ -1736,5 +2318,16 @@ def route_query(dsl: QueryDSL) -> RoutePlan:
         dialect=dialect,
         datasource_name=ds_name,
         failover_notes=failover_notes,
-        effective_mappings=effective_mappings,
+        effective_mappings=effective_outer,
+        join_strategy="SMART_0_JOIN" if is_smart else "ANCHOR_JOIN",
+        join_strategy_reason=(
+            "已启用智能单表优化，免除主表冗余关联"
+            if is_smart
+            else (
+                "主表 Anchor 锚定关联，按唯一业务键取主表产品代码"
+                + (f"（{smart_failure_reason}）" if smart_failure_reason else "")
+            )
+        ),
+        snapshot_object_id=objects_order[0] if is_smart else None,
+        anchor_object_id=objects_order[0] if len(objects_order) > 1 else None,
     )

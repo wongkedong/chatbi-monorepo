@@ -23,6 +23,7 @@ from sqlglot import exp
 from app.db.database import get_meta_conn
 from app.models.dsl import QueryDSL
 from app.security.auth import AuthError, AuthUser, resolve_auth_user
+from app.services import business_rule_engine as rule_engine
 from app.services import dictionary_service
 from app.services import sql_compiler as compiler
 from app.services.sql_compiler import CompileError, transpile_sql
@@ -310,6 +311,15 @@ def _load_metadata() -> dict[str, Any]:
             }
         except Exception:  # noqa: BLE001
             datasources = {}
+        try:
+            business_rules = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM meta_business_rule ORDER BY rule_type, rule_id"
+                ).fetchall()
+            ]
+        except Exception:  # noqa: BLE001
+            business_rules = []
     finally:
         conn.close()
     return {
@@ -318,6 +328,7 @@ def _load_metadata() -> dict[str, Any]:
         "mappings": mappings,
         "rls_rules": rls_rules,
         "datasources": datasources,
+        "business_rules": business_rules,
     }
 
 
@@ -543,10 +554,21 @@ def _build_synthetic_dsl(pool_ids: list[str]) -> QueryDSL:
     )
 
 
-def _route_s2sql_pools(pool_ids: list[str]) -> RoutePlan:
+def _route_s2sql_pools(
+    pool_ids: list[str],
+    user_id: str | AuthUser | None = None,
+    *,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    question: str = "",
+) -> RoutePlan:
     synthetic = _build_synthetic_dsl(pool_ids)
     try:
-        return route_query(synthetic)
+        return route_query(
+            synthetic,
+            user_id,
+            triggered_rules=triggered_rules,
+            question=question,
+        )
     except (
         UnrelatedEntitiesError,
         CrossDatasourceNotSupportedError,
@@ -761,6 +783,170 @@ def _build_inner_base_select(
     if not select_items:
         raise S2SQLTranslationError("内层本体 CTE 无可用输出列")
     return "SELECT\n    " + ",\n    ".join(select_items) + f"\nFROM {from_clause}"
+
+
+def _literal_expression(value: Any) -> exp.Expression:
+    if isinstance(value, bool):
+        return exp.Boolean(this=value)
+    if isinstance(value, (int, float)):
+        return exp.Literal.number(value)
+    return exp.Literal.string(str(value))
+
+
+def _rule_condition_expression(
+    condition: dict[str, Any],
+    pool_by_lower: dict[str, str],
+) -> exp.Expression | None:
+    pool_id = str(condition.get("pool_id") or "").strip()
+    canonical = pool_by_lower.get(pool_id.lower(), pool_id)
+    if not canonical:
+        return None
+    column = exp.Column(this=exp.to_identifier(canonical))
+    op = str(condition.get("op") or "EQ").upper()
+    raw_values = condition.get("value")
+    values = raw_values if isinstance(raw_values, list) else [raw_values]
+    if op == "IS_NULL":
+        return exp.Is(this=column, expression=exp.Null())
+    if not values:
+        return None
+    if op in {"IN", "NOT_IN"} or (op == "EQ" and len(values) > 1):
+        in_expr = exp.In(
+            this=column, expressions=[_literal_expression(value) for value in values]
+        )
+        return exp.Not(this=in_expr) if op == "NOT_IN" else in_expr
+    if op == "BETWEEN":
+        if len(values) != 2:
+            return None
+        return exp.Between(
+            this=column,
+            low=_literal_expression(values[0]),
+            high=_literal_expression(values[1]),
+        )
+    right = _literal_expression(values[0])
+    if op == "EQ":
+        return exp.EQ(this=column, expression=right)
+    if op == "NEQ":
+        return exp.NEQ(this=column, expression=right)
+    if op == "GT":
+        return exp.GT(this=column, expression=right)
+    if op == "GTE":
+        return exp.GTE(this=column, expression=right)
+    if op == "LT":
+        return exp.LT(this=column, expression=right)
+    if op == "LTE":
+        return exp.LTE(this=column, expression=right)
+    if op == "LIKE":
+        return exp.Like(this=column, expression=right)
+    return None
+
+
+def _column_name_of(node: exp.Expression | None) -> str:
+    if isinstance(node, exp.Column):
+        return str(node.name or "").strip().lower()
+    if isinstance(node, exp.Paren):
+        return _column_name_of(node.this)
+    return ""
+
+
+def _s2sql_condition_present(
+    tree: exp.Select,
+    condition: dict[str, Any],
+    pool_by_lower: dict[str, str],
+) -> bool:
+    where = tree.args.get("where")
+    root = where.this if isinstance(where, exp.Where) else where
+    if root is None:
+        return False
+    pool_id = str(condition.get("pool_id") or "").strip()
+    canonical = pool_by_lower.get(pool_id.lower(), pool_id)
+    target = canonical.lower()
+    op = str(condition.get("op") or "EQ").upper()
+    raw_values = condition.get("value")
+    values = raw_values if isinstance(raw_values, list) else [raw_values]
+    expected = sorted({str(item) for item in values})
+    if op == "IS_NULL":
+        for node in root.find_all(exp.Is):
+            if _column_name_of(node.this) == target and isinstance(node.expression, exp.Null):
+                return True
+        return False
+    if op in {"IN", "NOT_IN"} or (op == "EQ" and len(expected) > 1):
+        for node in root.find_all(exp.In):
+            if _column_name_of(node.this) != target:
+                continue
+            literals = sorted(
+                {
+                    str(item.this)
+                    for item in (node.expressions or [])
+                    if isinstance(item, exp.Literal)
+                }
+            )
+            if literals == expected:
+                is_not = node.parent is not None and isinstance(node.parent, exp.Not)
+                if op == "NOT_IN" and is_not:
+                    return True
+                if op != "NOT_IN" and not is_not:
+                    return True
+        return False
+    if op == "BETWEEN":
+        for node in root.find_all(exp.Between):
+            if _column_name_of(node.this) != target:
+                continue
+            low = node.args.get("low")
+            high = node.args.get("high")
+            if (
+                isinstance(low, exp.Literal)
+                and isinstance(high, exp.Literal)
+                and sorted({str(low.this), str(high.this)}) == expected
+            ):
+                return True
+        return False
+    comparator_map = {
+        "EQ": (exp.EQ,),
+        "NEQ": (exp.NEQ,),
+        "GT": (exp.GT,),
+        "GTE": (exp.GTE,),
+        "LT": (exp.LT,),
+        "LTE": (exp.LTE,),
+        "LIKE": (exp.Like,),
+    }
+    node_types = comparator_map.get(op, (exp.EQ,))
+    for node in root.find_all(*node_types):
+        left = node.this
+        right = node.expression
+        target_node = left if _column_name_of(left) == target else None
+        literal_node = right
+        if target_node is None and _column_name_of(right) == target:
+            target_node = right
+            literal_node = left
+        if target_node is None or not isinstance(literal_node, exp.Literal):
+            continue
+        if len(expected) == 1 and str(literal_node.this) == expected[0]:
+            return True
+    return False
+
+
+def _inject_rule_conditions_into_s2sql(
+    tree: exp.Select,
+    conditions: list[dict[str, Any]],
+    pool_by_lower: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """将缺失的强制规则过滤条件注入外层 S2SQL WHERE，返回 (已存在, 新注入)。"""
+    existing: list[dict[str, Any]] = []
+    injected: list[dict[str, Any]] = []
+    for condition in conditions or []:
+        if _s2sql_condition_present(tree, condition, pool_by_lower):
+            existing.append(condition)
+            continue
+        expr = _rule_condition_expression(condition, pool_by_lower)
+        if expr is None:
+            continue
+        where = tree.args.get("where")
+        if isinstance(where, exp.Where) and where.this is not None:
+            where.set("this", exp.And(this=where.this, expression=expr))
+        else:
+            tree.set("where", exp.Where(this=expr))
+        injected.append(condition)
+    return existing, injected
 
 
 # ---------------------------------------------------------------------------
@@ -1086,10 +1272,10 @@ def translate_s2sql(
     limit: int | None = DEFAULT_LIMIT,
     datasource_id: str | None = None,
     group_by_dimensions: list[str] | None = None,
+    triggered_rules: list[dict[str, Any]] | None = None,
     **_: Any,
 ) -> S2SQLTranslationResult:
     """将 S2SQL 安全下降为目标方言物理 SQL（内层本体 CTE + 外层受控改写）。"""
-    _ = question
     try:
         auth_user = (
             user_id if isinstance(user_id, AuthUser) else resolve_auth_user(user_id)
@@ -1113,8 +1299,49 @@ def translate_s2sql(
             if canonical and canonical not in group_dims:
                 group_dims.append(canonical)
 
-    # Step 2：实体连通性 / 单物理库守卫
-    route_plan = _route_s2sql_pools(pool_ids)
+    # Step 1.2：业务口径规则解析与结构化过滤条件确定性补齐
+    resolved_rules = rule_engine.resolve_triggered_rules(
+        triggered_rules,
+        meta.get("business_rules") or [],
+        question=str(question or ""),
+        pools=pools,
+    )
+    rule_constraints = rule_engine.extract_rule_constraints(resolved_rules)
+    valid_rule_conditions = [
+        condition
+        for condition in (rule_constraints.get("conditions") or [])
+        if str(condition.get("pool_id") or "") in pools
+    ]
+    existing_rule_conditions, injected_rule_conditions = (
+        _inject_rule_conditions_into_s2sql(
+            tree,
+            valid_rule_conditions,
+            pool_by_lower,
+        )
+    )
+    for condition in valid_rule_conditions:
+        pool_id = str(condition.get("pool_id") or "").strip()
+        if not pool_id:
+            continue
+        canonical = pool_by_lower.get(pool_id.lower(), pool_id)
+        if canonical in pools and str(pools[canonical].get("status") or "ACTIVE").upper() != "ACTIVE":
+            raise UnknownSemanticIdentifierError(
+                f"S2SQL 规则引用了未启用字段池：{canonical}"
+            )
+        if canonical in pools and canonical not in pool_ids:
+            pool_ids.append(canonical)
+    for pool_id in rule_engine.referenced_pool_ids(resolved_rules):
+        canonical = pool_by_lower.get(str(pool_id).lower(), str(pool_id))
+        if canonical in pools and canonical not in pool_ids:
+            pool_ids.append(canonical)
+
+    # Step 2：实体连通性 / 单物理库守卫（复用智能 0-JOIN 决策并绑定当前用户）
+    route_plan = _route_s2sql_pools(
+        pool_ids,
+        auth_user,
+        triggered_rules=resolved_rules,
+        question=question,
+    )
     if route_plan.datasource_id and datasource_id and datasource_id != route_plan.datasource_id:
         raise CrossDatasourceNotSupportedError([route_plan.datasource_id, datasource_id])
 
@@ -1201,6 +1428,10 @@ def translate_s2sql(
     except Exception:  # noqa: BLE001
         join_explanations = []
 
+    join_strategy = str(
+        getattr(route_plan, "join_strategy", "ANCHOR_JOIN") or "ANCHOR_JOIN"
+    )
+    join_strategy_reason = getattr(route_plan, "join_strategy_reason", None)
     caliber_card: dict[str, Any] = {
         "sources": sources,
         "source_object_ids": list(route_plan.objects),
@@ -1223,6 +1454,28 @@ def translate_s2sql(
         "pre_agg_objects": list(route_plan.objects)
         if preagg_parts
         else [],
+        "triggered_rules": rule_engine.triggered_rules_payload(resolved_rules),
+        "join_strategy": join_strategy,
+        "join_strategy_reason": join_strategy_reason,
+        "rule_enforcements": {
+            "injected_filters": [
+                {
+                    "pool_id": str(item.get("pool_id") or ""),
+                    "op": str(item.get("op") or "EQ"),
+                    "value": list(item.get("value") or []),
+                }
+                for item in injected_rule_conditions
+            ],
+            "existing_rule_filters": [
+                {
+                    "pool_id": str(item.get("pool_id") or ""),
+                    "op": str(item.get("op") or "EQ"),
+                    "value": list(item.get("value") or []),
+                }
+                for item in existing_rule_conditions
+            ],
+            "default_time_range": rule_constraints.get("time_range"),
+        },
     }
     return S2SQLTranslationResult(
         final_sql,

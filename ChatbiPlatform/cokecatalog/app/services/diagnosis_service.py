@@ -113,7 +113,7 @@ def _load_time_axis_pools() -> dict[str, dict[str, Any]]:
 def _probe_count(candidate: QueryDSL, user_id: str) -> int | None:
     """在强制注入当前用户 RLS 的编译 SQL 上执行 COUNT(*) 探测。"""
     try:
-        plan = route_query(candidate)
+        plan = route_query(candidate, user_id)
         compiled = compile_sql(candidate, plan, user_id)
         probe_sql = f"SELECT COUNT(*) AS cnt FROM ({compiled.sql}) AS _zero_probe"
         conn = get_warehouse_ro_conn()

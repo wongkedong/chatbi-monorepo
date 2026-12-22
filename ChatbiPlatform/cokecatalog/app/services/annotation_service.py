@@ -203,13 +203,14 @@ def validate_dsl_dryrun(
         return result
 
     try:
-        plan = route_query(dsl)
+        user_for_compile = sample_user or "admin"
+        plan = route_query(dsl, user_for_compile)
     except Exception as exc:  # noqa: BLE001 - 路由失败精确返回错误信息
         result["error"] = str(exc) or exc.__class__.__name__
         return result
 
     try:
-        compiled = compile_sql(dsl, plan, sample_user or "admin")
+        compiled = compile_sql(dsl, plan, user_for_compile)
     except CompileError as exc:
         result["error"] = f"SQL 编译失败：{exc}"
         return result
