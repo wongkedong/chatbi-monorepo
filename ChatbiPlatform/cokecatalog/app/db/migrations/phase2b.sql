@@ -59,7 +59,7 @@ ALTER TABLE meta_data_object
 CREATE INDEX IF NOT EXISTS idx_meta_data_object_datasource
     ON meta_data_object (datasource_id);
 
--- 3. 字段池敏感列脱敏配置 -----------------------------------------------------
+-- 3. 语义字段敏感列脱敏配置 -----------------------------------------------------
 ALTER TABLE meta_field_pool
     ADD COLUMN IF NOT EXISTS masking_rule VARCHAR(32) NOT NULL DEFAULT 'NONE'
         CHECK (masking_rule IN ('NONE', 'PHONE', 'ID_CARD', 'NAME', 'EMAIL', 'HASH')),

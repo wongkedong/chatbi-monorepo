@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.models.query import ExecutionTrace, RecallTracePayload
+
 # ---------------------------------------------------------------------------
 # 问数 API 模型
 # ---------------------------------------------------------------------------
@@ -83,6 +85,8 @@ class AskResponse(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     llm_latency_ms: int = 0
+    recall_trace: RecallTracePayload | None = None
+    execution_trace: ExecutionTrace | None = None
 
 
 class RerunDslRequest(BaseModel):
@@ -152,6 +156,9 @@ class AuditLogItem(BaseModel):
     is_truncated: bool = False
     aggregation_scope: str | None = None
     rls_scope_text: str | None = None
+    execution_trace: dict[str, Any] | None = None
+    execution_trace_json: dict[str, Any] | None = None
+    recall_trace: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------

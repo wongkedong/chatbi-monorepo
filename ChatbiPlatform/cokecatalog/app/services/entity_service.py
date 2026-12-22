@@ -52,7 +52,7 @@ _KEY_TYPE_CATEGORY_MAP: dict[str, str] = {
     "BOOL": "BOOLEAN",
 }
 
-# 数据对象语义字段池 data_type -> 统一类别（数据源不可达时的安全降级来源）
+# 数据对象语义字段 data_type -> 统一类别（数据源不可达时的安全降级来源）
 _POOL_TYPE_CATEGORY_MAP: dict[str, str] = {
     "STRING": "STRING",
     "TEXT": "STRING",
@@ -163,7 +163,7 @@ def _row_to_binding(row: Any) -> dict[str, Any]:
 
 
 def _mapped_columns(conn: Any, object_id: str) -> dict[str, dict[str, str]]:
-    """从语义字段池映射读取对象的输出列及类型（仅作数据源不可达时的降级）。"""
+    """从语义字段映射读取对象的输出列及类型（仅作数据源不可达时的降级）。"""
     rows = conn.execute(
         "SELECT pm.field_name AS field_name, fp.data_type AS data_type "
         "FROM meta_pool_mapping pm "
@@ -212,7 +212,7 @@ def _read_object_columns(conn: Any, obj_row: Any) -> dict[str, dict[str, str]]:
         fallback = _mapped_columns(conn, object_id)
         if fallback:
             logger.warning(
-                "数据源 %s 探针失败（%s），对象 %s 输出列降级读取语义字段池映射",
+                "数据源 %s 探针失败（%s），对象 %s 输出列降级读取语义字段映射",
                 datasource_id,
                 error_code,
                 object_id,
@@ -874,7 +874,7 @@ def delete_field_group(entity_id: str, group_id: str) -> None:
 
 
 def _resolve_business_key_col(conn: Any, entity: Any, object_id: str) -> str:
-    """未显式提供业务键列时，按实体配置或语义字段池映射自动推断物理列。"""
+    """未显式提供业务键列时，按实体配置或语义字段映射自动推断物理列。"""
     mapped = conn.execute(
         "SELECT pm.field_name AS field_name FROM meta_pool_mapping pm "
         "JOIN meta_field_pool fp ON fp.pool_id = pm.pool_id "

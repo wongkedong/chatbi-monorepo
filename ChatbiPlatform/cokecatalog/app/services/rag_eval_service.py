@@ -1,6 +1,6 @@
 """Phase 6B Task 4：召回离线评测、最佳版本留优与对比学习三元组脱敏导出。
 
-- ``run_rag_evaluation``：拉取 VERIFIED 黄金集，从 expected DSL 提取标准答案字段池，
+- ``run_rag_evaluation``：拉取 VERIFIED 黄金集，从 expected DSL 提取标准答案语义字段，
   逐题调用 cokeai ``/internal/v1/rag/debug-recall``，计算 Recall@5/10、MRR、
   NDCG@10 与平均召回耗时，落库 ``rag_eval_run`` / ``rag_eval_item``，回写
   ``rag_index_version.metrics_json``，并按需自动标记历史最佳版本；
@@ -119,7 +119,7 @@ def _normalize_id_list(value: Any) -> list[str]:
 
 
 def extract_expected_pool_ids(expected_dsl_json: Any) -> list[str]:
-    """从 expected DSL 中提取标准答案字段池 ID 列表（去重且保持产出现顺序）。"""
+    """从 expected DSL 中提取标准答案语义字段 ID 列表（去重且保持产出现顺序）。"""
     dsl = _parse_json_value(expected_dsl_json)
     if not isinstance(dsl, dict):
         return []

@@ -7,7 +7,7 @@
 2. 构建五级全链路血缘：
    PHYSICAL_TABLE -> DATA_OBJECT -> FIELD_POOL -> FORMULA_POOL -> SUBSCRIPTION / FAVORITE。
 3. 提供列级精度的变更前置影响评估 ``assess_impact``，支持从任意物理表
-   （可精确到物理列）、数据对象或字段池出发执行有向 BFS。
+   （可精确到物理列）、数据对象或语义字段出发执行有向 BFS。
 """
 
 from __future__ import annotations
@@ -531,7 +531,7 @@ def extract_physical_tables(
 
 
 # ---------------------------------------------------------------------------
-# 元数据加载与 DSL 字段池引用解析
+# 元数据加载与 DSL 语义字段引用解析
 # ---------------------------------------------------------------------------
 
 
@@ -607,7 +607,7 @@ def _formula_deps(pool: dict[str, Any]) -> list[str]:
 
 
 def extract_pool_ids_from_dsl(dsl: Any) -> list[str]:
-    """解析 DSL JSON 中引用的全部字段池（含时间轴、筛选、排序、对比、分析计划等）。"""
+    """解析 DSL JSON 中引用的全部语义字段（含时间轴、筛选、排序、对比、分析计划等）。"""
     decoded = _decode_json(dsl, {})
     pool_ids: list[str] = []
 
@@ -753,7 +753,7 @@ def rebuild_lineage() -> dict[str, Any]:
             for extra_key, extra_value in meta_json.items():
                 merged.setdefault(extra_key, extra_value)
 
-        # 1) 字段池节点（基础字段池 / 衍生公式池）
+        # 1) 语义字段节点（基础语义字段 / 衍生公式池）
         for pool_id, pool in meta["pools"].items():
             node_type = _pool_node_type(pool)
             pool_name = str(pool.get("pool_name") or pool_id)
@@ -1163,7 +1163,7 @@ def get_lineage_graph(
                 node_fallback_labels[key] = label
 
     # 无过滤时补充尚未建立边的元数据节点，保证图谱完整；带数据源过滤时仅保留
-    # 与命中边连通的节点，避免把其他数据源字段池误纳入。
+    # 与命中边连通的节点，避免把其他数据源语义字段误纳入。
     if not ds_filter:
         for obj_id, obj in meta["objects"].items():
             if domain_filter and str(obj.get("domain_id") or "") != domain_filter:
@@ -1329,10 +1329,10 @@ def assess_impact(
     node_id: str,
     column_name: str | None = None,
 ) -> dict[str, Any]:
-    """变更前置影响评估：从物理表/数据对象/字段池出发执行有向 BFS。
+    """变更前置影响评估：从物理表/数据对象/语义字段出发执行有向 BFS。
 
-    - 物理表 + ``column_name``：仅追踪映射到该物理列的字段池，避免同表无关字段误报；
-    - 风险等级：波及启用中的定时订阅 -> ``HIGH``；波及衍生公式池或多字段池 -> ``MEDIUM``；
+    - 物理表 + ``column_name``：仅追踪映射到该物理列的语义字段，避免同表无关字段误报；
+    - 风险等级：波及启用中的定时订阅 -> ``HIGH``；波及衍生公式池或多语义字段 -> ``MEDIUM``；
       其余 -> ``LOW``。
     """
     nt = str(node_type or "").strip().upper()
@@ -1395,7 +1395,7 @@ def assess_impact(
     elif nt in POOL_NODE_TYPES:
         pool = meta["pools"].get(raw_id)
         if pool is None:
-            raise LineageNotFoundError(f"字段池不存在：{raw_id}")
+            raise LineageNotFoundError(f"语义字段不存在：{raw_id}")
         start_type = _pool_node_type(pool)
         start_id = raw_id
     elif nt == "DATA_OBJECT":
@@ -1525,10 +1525,10 @@ def assess_impact(
                 )
             )
         if len(field_pools) > 1:
-            risk_reasons.append(f"波及 {len(field_pools)} 个基础字段池")
+            risk_reasons.append(f"波及 {len(field_pools)} 个基础语义字段")
     else:
         risk_level = "LOW"
-        risk_reasons.append("仅影响单一字段池或未触达下游订阅")
+        risk_reasons.append("仅影响单一语义字段或未触达下游订阅")
 
     total_affected = (
         len(objects)
@@ -1538,11 +1538,11 @@ def assess_impact(
         + len(favorites)
     )
     if total_affected == 0:
-        summary = "该节点变更未影响任何下游对象、字段池、公式池、订阅或收藏"
+        summary = "该节点变更未影响任何下游对象、语义字段、公式池、订阅或收藏"
     else:
         summary = (
             f"变更 {start_id}{('.' + col) if col else ''} 将影响 "
-            f"{len(objects)} 个数据对象、{len(field_pools)} 个字段池、"
+            f"{len(objects)} 个数据对象、{len(field_pools)} 个语义字段、"
             f"{len(formula_pools)} 个衍生公式池、{len(subscriptions)} 个订阅、"
             f"{len(favorites)} 个收藏，风险等级 {risk_level}"
         )

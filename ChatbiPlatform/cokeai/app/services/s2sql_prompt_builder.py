@@ -1,6 +1,6 @@
 """SuperSonic 风格紧凑 Schema 文本与高相似 Few-Shot 锁定抽样器（纯内存，零 DB/Redis）。
 
-- ``build_compact_schema`` 将混合 RAG + 拓扑补全 + 值锚定产出的字段池组装为：
+- ``build_compact_schema`` 将混合 RAG + 拓扑补全 + 值锚定产出的语义字段组装为：
   - ``Metrics=[<pool_id NAME '持仓份额' ALIAS '份额' AGG 'SUM' COMMENT '...'>]``
   - ``Dimensions=[<pool_id NAME '产品类型' DICT 'dict_prod_type'>]``
   - ``Values=[<pool_trade_side='BUY'>]``

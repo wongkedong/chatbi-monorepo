@@ -170,7 +170,7 @@ def suggest_terms(
     limit: int = Query(default=15, ge=1),
     current_user: AuthUser = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式字段池。"""
+    """输入框 `/` 快捷联想：仅返回当前用户可见且未熔断的健康指标/公式语义字段。"""
     capped_limit = min(int(limit), 30)
     keyword = str(q or "").strip().lower()
     pools = meta_service.list_active_healthy_pools()

@@ -1,7 +1,7 @@
 """训推一致的双模式 Prompt 构造器（FULL / COMPACT_LORA）。
 
-- ``FULL``：完整系统说明 + 业务域 prompt_hints + 召回字段池详述 + 动态 Top 3 Few-Shot；
-- ``COMPACT_LORA``：移除冗长教学与 Few-Shot，采用紧凑字段池签名
+- ``FULL``：完整系统说明 + 业务域 prompt_hints + 召回语义字段详述 + 动态 Top 3 Few-Shot；
+- ``COMPACT_LORA``：移除冗长教学与 Few-Shot，采用紧凑语义字段签名
   （``pool_id|名称|类型|枚举``），较 FULL 显著压缩 Prompt Token；
 - ``build_prompt_for_question`` 与线上 ``/internal/v1/prompt/preview`` 共用同一
   构造逻辑，保证导出的微调 JSONL 与线上推理 Prompt 字节级一致。
@@ -220,7 +220,7 @@ def _build_full_system_prompt(
     domain_section = (
         "\n".join(domain_lines)
         if domain_lines
-        else "（未命中特定业务域，请严格依据候选字段池语义解析）"
+        else "（未命中特定业务域，请严格依据候选语义字段语义解析）"
     )
 
     shot_examples: list[dict[str, Any]] = []
@@ -245,10 +245,10 @@ def _build_full_system_prompt(
         "你是金融智能问数平台的语义解析器。你只能输出一个符合 QueryDSL JSON Schema 的 JSON 对象，"
         "严禁输出 SQL、严禁输出任何解释文字。\n\n"
         "【硬性规则】\n"
-        "1. 所有 pool_id、time_pool_id 必须严格取自下方“实体→字段分组”候选字段清单，禁止编造不存在的字段池。\n"
+        "1. 所有 pool_id、time_pool_id 必须严格取自下方“实体→字段分组”候选字段清单，禁止编造不存在的语义字段。\n"
         "2. 不输出 group_by 字段（由确定性编译器自动推导）；filters.conditions[].value 必须统一为数组 List。\n"
         "3. 单位换算：1000万 = 10000000，1亿 = 100000000，1万 = 10000；过滤值写换算后的数值。\n"
-        "4. 低基数枚举过滤填写业务名（使用候选字段池的枚举字典），由底层编译器翻译为物理码，禁止自行编造码值。\n"
+        "4. 低基数枚举过滤填写业务名（使用候选语义字段的枚举字典），由底层编译器翻译为物理码，禁止自行编造码值。\n"
         "5. 问句模糊（缺少明确指标、时间口径或对象）时，返回 status=\"NEED_CLARIFICATION\"，"
         "clarification_msg 给出简洁反问，select 置空。\n"
         "6. 问题明显超出已配置业务域数据范围（如天气、闲聊）时，返回 status=\"OUT_OF_SCOPE\"，"
@@ -258,11 +258,11 @@ def _build_full_system_prompt(
         "8. 时间范围 type 只能为 LATEST、RELATIVE、YTD、ABSOLUTE；\"目前/当前/最新\" 使用 LATEST。\n"
         "9. 衍生公式池（池类型=FORMULA）在 select/filter/order_by 中直接引用其 pool_id，"
         "不要对其再套 SUM 等聚合，公式内部已包含聚合表达式。\n"
-        "10. 涉及实体名称过滤时，优先使用绑定实体索引键的字段池并填写问句中的原始名称，"
+        "10. 涉及实体名称过滤时，优先使用绑定实体索引键的语义字段并填写问句中的原始名称，"
         "由确定性实体对齐服务解析为规范编码。\n"
-        "11. 同比/环比/日环比分析：在 comparisons 中输出 [{\"type\":\"YOY|MOM|DOD\",\"pool_id\":被对比度量字段池,"
+        "11. 同比/环比/日环比分析：在 comparisons 中输出 [{\"type\":\"YOY|MOM|DOD\",\"pool_id\":被对比度量语义字段,"
         "\"agg\":与 select 一致的聚合方式,\"output_mode\":\"RATE_AND_DIFF\",\"alias_prefix\":度量名称}]，"
-        "pool_id 必须是候选清单中真实存在的度量字段池。\n"
+        "pool_id 必须是候选清单中真实存在的度量语义字段。\n"
         "12. 分组前 N 名（如“每个/各 X 前 N 名”）：在 window_rank 中输出 {\"partition_by\":[分组维度 pool_id],"
         "\"order_by_pool_id\":排序度量 pool_id,\"agg\":聚合方式,\"direction\":\"DESC|ASC\",\"top_n\":N,"
         "\"rank_alias\":\"类内排名\"}；不要用全局 limit 截断替代分组排名。\n"
@@ -270,7 +270,7 @@ def _build_full_system_prompt(
         "window_size:5, unit:\"TRADING_DAY\", alias:\"近5交易日均值\"}]。\n"
         "14. 波动率/标准差归因等无法用单条 SQL 表达的复杂分析：返回 status=\"COMPLEX_ANALYSIS\"，"
         "并附带 analysis_plan={objective:原始问句, base_fetch_dsl:用于取数的合法 READY QueryDSL}，select 可置空。\n"
-        "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴字段池（是否时间轴=true，agg=\"NONE\"），"
+        "15. 逐日/趋势/走势/变化情况类时间序列问句：select 必须包含时间轴语义字段（是否时间轴=true，agg=\"NONE\"），"
         "多日区间必须完整保留起止日期（如 2026-12-07 到 2026-12-18），不得收窄为单日，"
         "并在 order_by 中按时间轴字段升序排列，以便按天展示明细变化。\n"
         "16. 下方命中业务口径与规则必须优先遵守：命中命名筛选时，在 filters.conditions 中落地对应过滤条件；"
@@ -352,7 +352,7 @@ def _build_compact_system_prompt(
         parts.append(context_text.strip())
     pool_lines = [_compact_pool_signature(pool) for pool in visible_pools]
     if pool_lines:
-        parts.append("字段池(pool_id|名称|类型|枚举):\n" + "\n".join(pool_lines))
+        parts.append("语义字段(pool_id|名称|类型|枚举):\n" + "\n".join(pool_lines))
     relation_list = _normalize_relation_hints(relation_hints)
     if relation_list:
         parts.append("关系白名单:\n" + "\n".join(f"- {item}" for item in relation_list))

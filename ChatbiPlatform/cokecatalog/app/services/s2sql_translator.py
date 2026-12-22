@@ -188,7 +188,7 @@ class S2SQLValidationError(S2SQLTranslationError):
 
 
 class UnknownSemanticIdentifierError(S2SQLValidationError):
-    """S2SQL 引用了未知或不活跃的语义字段池标识符。"""
+    """S2SQL 引用了未知或不活跃的语义字段标识符。"""
 
 
 class S2SQLTranslationResult(str):
@@ -496,15 +496,15 @@ def _parse_validate_ast(
             f"S2SQL 引用了未知语义标识符：{sorted(unknown)}"
         )
     if not referenced:
-        raise S2SQLValidationError("S2SQL 未引用任何合法语义字段池")
+        raise S2SQLValidationError("S2SQL 未引用任何合法语义字段")
 
-    # 校验所有引用字段池均为 ACTIVE
+    # 校验所有引用语义字段均为 ACTIVE
     inactive = [
         pid for pid in referenced
         if str(pools[pid].get("status") or "ACTIVE").upper() != "ACTIVE"
     ]
     if inactive:
-        raise UnknownSemanticIdentifierError(f"S2SQL 引用了未启用字段池：{inactive}")
+        raise UnknownSemanticIdentifierError(f"S2SQL 引用了未启用语义字段：{inactive}")
 
     # 外层 GROUP BY 维度集合
     group_dims: list[str] = []
@@ -727,11 +727,11 @@ def _qualified_column(
 ) -> str:
     source = pool_sources.get(pool_id)
     if not source:
-        raise S2SQLTranslationError(f"字段池 {pool_id} 在路由对象中没有可用物理映射")
+        raise S2SQLTranslationError(f"语义字段 {pool_id} 在路由对象中没有可用物理映射")
     obj_id = str(source.get("obj_id") or "")
     field_name = str(source.get("field_name") or "")
     if obj_id not in cte_names or not field_name:
-        raise S2SQLTranslationError(f"字段池 {pool_id} 映射信息不完整")
+        raise S2SQLTranslationError(f"语义字段 {pool_id} 映射信息不完整")
     return f"{cte_names[obj_id]}.{compiler._quote_ident(field_name)}"
 
 
@@ -749,7 +749,7 @@ def _formula_sql_expr(
     pool = pools.get(pool_id) or {}
     expr = str(pool.get("formula_expr") or "").strip()
     if not expr:
-        raise S2SQLTranslationError(f"公式字段池 {pool_id} 缺少 formula_expr")
+        raise S2SQLTranslationError(f"公式语义字段 {pool_id} 缺少 formula_expr")
 
     def _replace(match: re.Match[str]) -> str:
         dep = match.group(1)
@@ -1020,7 +1020,7 @@ def _target_column_pool(
     pool_by_lower: dict[str, str],
     pools: dict[str, dict[str, Any]],
 ) -> tuple[str, str] | None:
-    """在表达式左值中寻找绑定标准字典的字段池，返回 (pool_id, dict_id)。"""
+    """在表达式左值中寻找绑定标准字典的语义字段，返回 (pool_id, dict_id)。"""
     if node is None:
         return None
     if isinstance(node, exp.Column):
@@ -1327,7 +1327,7 @@ def translate_s2sql(
         canonical = pool_by_lower.get(pool_id.lower(), pool_id)
         if canonical in pools and str(pools[canonical].get("status") or "ACTIVE").upper() != "ACTIVE":
             raise UnknownSemanticIdentifierError(
-                f"S2SQL 规则引用了未启用字段池：{canonical}"
+                f"S2SQL 规则引用了未启用语义字段：{canonical}"
             )
         if canonical in pools and canonical not in pool_ids:
             pool_ids.append(canonical)

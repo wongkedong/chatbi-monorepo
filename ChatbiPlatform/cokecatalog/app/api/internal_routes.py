@@ -1,4 +1,4 @@
-"""cokecatalog 内部接口：字段池快照同步（X-Internal-Token 鉴权）。"""
+"""cokecatalog 内部接口：语义字段快照同步（X-Internal-Token 鉴权）。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def verify_internal_token(
     dependencies=[Depends(verify_internal_token)],
 )
 def get_pools_snapshot() -> list[dict[str, Any]]:
-    """返回所有 ACTIVE 字段池精简列表，供 cokeai 内存索引热同步（旧契约兼容）。"""
+    """返回所有 ACTIVE 语义字段精简列表，供 cokeai 内存索引热同步（旧契约兼容）。"""
     return meta_service.get_active_pools_snapshot()
 
 

@@ -135,7 +135,7 @@ def to_decimal(value: Any) -> Decimal | None:
 
 
 def classify_additive_type(meta: dict[str, Any] | None) -> str:
-    """按字段池语义可加性归类为 ADDITIVE / SEMI_ADDITIVE / RATIO / FORMULA。"""
+    """按语义字段语义可加性归类为 ADDITIVE / SEMI_ADDITIVE / RATIO / FORMULA。"""
     payload = meta or {}
     explicit = str(payload.get("additive_type") or "").strip().upper()
     if explicit:
@@ -174,7 +174,7 @@ def classify_additive_type(meta: dict[str, Any] | None) -> str:
 
 
 def load_pool_metadata(pool_ids: set[str] | list[str]) -> dict[str, dict[str, Any]]:
-    """批量读取字段池语义元数据（pool_id -> row），失败时安全返回空表。"""
+    """批量读取语义字段语义元数据（pool_id -> row），失败时安全返回空表。"""
     ids = [str(pid) for pid in (pool_ids or []) if str(pid or "").strip()]
     if not ids:
         return {}
@@ -188,7 +188,7 @@ def load_pool_metadata(pool_ids: set[str] | list[str]) -> dict[str, dict[str, An
         ).fetchall()
         return {str(row["pool_id"]): dict(row) for row in rows}
     except Exception:  # noqa: BLE001 - 元数据不可用时回退 columns_meta 已有字段
-        logger.debug("读取字段池元数据失败，回退 columns_meta 自带属性", exc_info=True)
+        logger.debug("读取语义字段元数据失败，回退 columns_meta 自带属性", exc_info=True)
         return {}
     finally:
         conn.close()
@@ -199,7 +199,7 @@ def normalize_columns_meta(
     columns: list[str] | None = None,
     rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """规范化列元信息并补全字段池可加性/单位/数据类型，保持投影顺序。"""
+    """规范化列元信息并补全语义字段可加性/单位/数据类型，保持投影顺序。"""
     raw_entries: list[dict[str, Any]] = []
     if isinstance(columns_meta, dict):
         if isinstance(columns_meta.get("columns"), list):

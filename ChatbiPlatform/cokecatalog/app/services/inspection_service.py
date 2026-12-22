@@ -2,8 +2,8 @@
 
 核心能力：
 1. 通过 ``ds_manager.inspect_object_schema`` 只读探针巡检 PG / MySQL / ClickHouse
-   数据对象，比对已映射物理列与字段池类型，精准判定 HEALTHY / WARNING / BROKEN；
-2. 异常对象调用 ``lineage_service.assess_impact`` 计算波及字段池/公式池与订阅；
+   数据对象，比对已映射物理列与语义字段类型，精准判定 HEALTHY / WARNING / BROKEN；
+2. 异常对象调用 ``lineage_service.assess_impact`` 计算波及语义字段/公式池与订阅；
 3. 仅当对象健康状态发生跃迁（HEALTHY/WARNING -> BROKEN 或 BROKEN -> HEALTHY）
    时推送 IM 告警卡片，防止定时巡检重复刷屏；
 4. 定时任务使用 Redis SETNX 分布式锁防多副本重复执行，并暴露 Prometheus 指标；
@@ -114,7 +114,7 @@ def _parse_uuid(raw: Any, *, not_found_message: str) -> uuid.UUID:
 
 
 def _compare_pool_type(pool_type: str, actual_type: str) -> tuple[str | None, str]:
-    """比对字段池声明类型与探针归一化类型，返回 (severity, reason)。"""
+    """比对语义字段声明类型与探针归一化类型，返回 (severity, reason)。"""
     expected = str(pool_type or "STRING").strip().upper()
     actual = str(actual_type or "OTHER").strip().upper()
     if expected in ("NUMBER", "NUMERIC", "INTEGER", "DECIMAL", "FLOAT", "DOUBLE"):
@@ -131,7 +131,7 @@ def _compare_pool_type(pool_type: str, actual_type: str) -> tuple[str | None, st
         if actual == "BOOLEAN":
             return None, ""
         return "BROKEN", f"布尔池底列类型漂移：期望 BOOLEAN，实际 {actual}"
-    # 默认按 STRING 字段池处理
+    # 默认按 STRING 语义字段处理
     if actual == "STRING":
         return None, ""
     return "WARNING", f"字符串池底列类型漂移：期望 STRING，实际 {actual}"

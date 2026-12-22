@@ -241,7 +241,7 @@ def _build_card_text(
     lines.append(
         "字段范围：局部字段 LOCAL_FIELD"
         if scope_type == "LOCAL_FIELD"
-        else "字段范围：共享字段池 SHARED_POOL"
+        else "字段范围：共享语义字段 SHARED_POOL"
     )
     if pool_kind == "FORMULA" and formula_expr:
         lines.append(f"计算公式：{formula_expr}")

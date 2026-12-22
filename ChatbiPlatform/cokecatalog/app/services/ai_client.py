@@ -122,7 +122,7 @@ async def parse_dsl(
     engine_mode: str | None = None,
     sc_votes: int | None = None,
 ) -> dict[str, Any]:
-    """调用 cokeai 执行字段池召回 + 受控 QueryDSL 解析（透传多轮上下文）。"""
+    """调用 cokeai 执行语义字段召回 + 受控 QueryDSL 解析（透传多轮上下文）。"""
     settings = get_settings()
     timeout = httpx.Timeout(settings.AI_SERVICE_TIMEOUT, connect=5.0)
     payload: dict[str, Any] = {"trace_id": trace_id, "question": question, "top_k": top_k}

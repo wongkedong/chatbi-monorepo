@@ -562,7 +562,7 @@ METADATA_DDL_STATEMENTS: list[str] = [
         UNIQUE (pool_id, obj_id, field_name)
     )
     """,
-    # 同一字段池至多存在一条主映射（配合服务层校验形成双层保障）
+    # 同一语义字段至多存在一条主映射（配合服务层校验形成双层保障）
     """
     CREATE UNIQUE INDEX idx_pool_single_primary
         ON meta_pool_mapping (pool_id)
@@ -609,11 +609,13 @@ METADATA_DDL_STATEMENTS: list[str] = [
         answer_summary      TEXT,
         error_message       TEXT,
         user_feedback       TEXT,
+        execution_trace_json JSONB,
         created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
     )
     """,
     "CREATE INDEX idx_audit_trace_id ON query_audit_log (trace_id)",
     "CREATE INDEX idx_audit_created_at ON query_audit_log (created_at)",
+    "ALTER TABLE query_audit_log ADD COLUMN IF NOT EXISTS execution_trace_json JSONB",
 ]
 
 # 3 个数据对象
@@ -656,7 +658,7 @@ DATA_OBJECTS: list[tuple] = [
     ),
 ]
 
-# 12 个字段池：(pool_id, pool_name, pool_desc, data_type, unit, lock_level,
+# 12 个语义字段：(pool_id, pool_name, pool_desc, data_type, unit, lock_level,
 #              is_time_axis, synonyms, enum_values)
 FIELD_POOLS: list[tuple] = [
     (
@@ -793,7 +795,7 @@ FIELD_POOLS: list[tuple] = [
     ),
 ]
 
-# 字段池 -> 数据对象映射：(pool_id, obj_id, field_name, is_primary)
+# 语义字段 -> 数据对象映射：(pool_id, obj_id, field_name, is_primary)
 POOL_MAPPINGS: list[tuple[str, str, str, bool]] = [
     # 产品代码：主映射主数据表，副映射估值表与业绩表（支持单表 0-JOIN 降级）
     ("pool_prod_code", "obj_prod_master", "prod_code", True),

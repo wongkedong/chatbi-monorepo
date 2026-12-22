@@ -282,7 +282,7 @@ class QueryDSL(_DslModel):
         return self
 
     def collect_pool_ids(self) -> list[str]:
-        """按出现顺序去重收集本次查询涉及的全部字段池。"""
+        """按出现顺序去重收集本次查询涉及的全部语义字段。"""
         pool_ids: list[str] = []
 
         def _add(pool_id: str) -> None:
@@ -316,9 +316,9 @@ _POOL_ID_PROPERTY_NAMES = {"pool_id", "time_pool_id"}
 
 
 def build_dynamic_dsl_schema(recalled_pool_ids: list[str]) -> dict[str, Any]:
-    """生成动态 JSON Schema：将所有 pool_id/time_pool_id 的取值范围限定为召回字段池。
+    """生成动态 JSON Schema：将所有 pool_id/time_pool_id 的取值范围限定为召回语义字段。
 
-    通过受控 Schema 解码，可在模型生成阶段物理杜绝编造不存在的字段池。
+    通过受控 Schema 解码，可在模型生成阶段物理杜绝编造不存在的语义字段。
     """
     allowed_ids = list(dict.fromkeys(str(pid) for pid in recalled_pool_ids))
     schema = copy.deepcopy(QueryDSL.model_json_schema())

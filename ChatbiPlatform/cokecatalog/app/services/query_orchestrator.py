@@ -157,6 +157,7 @@ def _emit_stage(
     branch_badge: str | None = None,
     detail_tags: list[str] | None = None,
     rewritten_question: str | None = None,
+    recall_trace: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """统一构造 event: stage 富负载，并保留旧字段 step/stage/message 兼容。"""
     normalized_status = str(status or "done").strip().lower() or "done"
@@ -182,7 +183,48 @@ def _emit_stage(
     }
     if rewritten_question is not None:
         payload["rewritten_question"] = str(rewritten_question)
+    if recall_trace is not None:
+        payload["recall_trace"] = recall_trace
+        payload["execution_trace"] = {"recall_trace": recall_trace}
     return payload
+
+
+def _empty_recall_trace() -> dict[str, Any]:
+    return {
+        "entities": [],
+        "field_groups": [],
+        "fields": [],
+        "value_groundings": [],
+        "business_rules": [],
+        "filtered_noise": {"count": 0, "samples": []},
+    }
+
+
+def _normalize_recall_trace(raw: Any) -> dict[str, Any]:
+    base = _empty_recall_trace()
+    if not isinstance(raw, dict):
+        return base
+    for key in ("entities", "field_groups", "fields", "value_groundings", "business_rules"):
+        value = raw.get(key)
+        if isinstance(value, list):
+            base[key] = value
+    noise = raw.get("filtered_noise")
+    if isinstance(noise, dict):
+        samples = noise.get("samples")
+        try:
+            count = int(noise.get("count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        base["filtered_noise"] = {
+            "count": count,
+            "samples": list(samples) if isinstance(samples, list) else [],
+        }
+    return base
+
+
+def _extract_recall_trace(extras: dict[str, Any] | None) -> dict[str, Any]:
+    payload = extras or {}
+    return _normalize_recall_trace(payload.get("recall_trace"))
 
 
 def _route_stage_payload(plan: Any) -> tuple[str, str | None, list[str]]:
@@ -356,6 +398,7 @@ def _write_audit_log(
     is_truncated: bool = False,
     aggregation_scope: str | None = None,
     rls_scope_text: str | None = None,
+    execution_trace: dict[str, Any] | None = None,
 ) -> None:
     _ = rule_corrections
     conn = get_meta_conn()
@@ -367,8 +410,9 @@ def _write_audit_log(
             " session_id, turn_index, intent_type, datasource_id, cache_hit, "
             " model_version, prompt_mode, prompt_tokens, completion_tokens, "
             " engine_mode, sc_votes, parsed_s2sql, corrected_s2sql, sc_consensus_score, "
-            " summary_text, summary_mode, is_truncated, aggregation_scope, rls_scope_text) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " summary_text, summary_mode, is_truncated, aggregation_scope, rls_scope_text, "
+            " execution_trace_json) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 trace_id,
                 user_id,
@@ -401,6 +445,7 @@ def _write_audit_log(
                 bool(is_truncated),
                 aggregation_scope,
                 rls_scope_text,
+                _jsonb_or_none(execution_trace),
             ),
         )
         conn.commit()
@@ -614,6 +659,7 @@ async def _parse_with_ai(
         "corrected_s2sql": ai_response.get("corrected_s2sql"),
         "sc_consensus_score": ai_response.get("sc_consensus_score"),
         "rule_corrections": list(ai_response.get("rule_corrections") or []),
+        "recall_trace": _normalize_recall_trace(ai_response.get("recall_trace")),
     }
     return ParseResultTuple(
         (
@@ -1121,7 +1167,7 @@ def _clarification_message(dsl: QueryDSL) -> str:
 
 
 def _load_entity_bindings() -> dict[str, dict[str, Any]]:
-    """读取字段池 -> 实体索引键 / 目标编码字段池绑定。"""
+    """读取语义字段 -> 实体索引键 / 目标编码语义字段绑定。"""
     conn = get_meta_conn()
     try:
         rows = conn.execute(
@@ -1413,6 +1459,8 @@ async def ask(
     cache_hit = False
     datasource_id: str | None = None
     telemetry: dict[str, Any] = _normalize_telemetry({})
+    recall_trace: dict[str, Any] = _empty_recall_trace()
+    execution_trace: dict[str, Any] = {"recall_trace": recall_trace}
 
     try:
         resolved_session_id, context = _resolve_turn_session(auth_user, session_id)
@@ -1437,7 +1485,10 @@ async def ask(
             _rewritten_question,
             _alternative_interpretations,
         ) = _unpack_parse_result(_parsed)
-        s2sql_fields = _extract_s2sql_fields(_parse_extras(_parsed))
+        parse_extras = _parse_extras(_parsed)
+        s2sql_fields = _extract_s2sql_fields(parse_extras)
+        recall_trace = _extract_recall_trace(parse_extras)
+        execution_trace = {"recall_trace": recall_trace}
         recalled_ids = _recalled_ids(recalled_pools)
 
         # 反问澄清 / 超范围 / 指标维护降级：不执行 SQL，直接落审计日志（COMPLEX_ANALYSIS 走沙箱分支）
@@ -1493,6 +1544,7 @@ async def ask(
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("degraded" if is_degraded_dsl else status, None, False)
@@ -1523,6 +1575,8 @@ async def ask(
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
+                            recall_trace=recall_trace,
                             **_telemetry_response_kwargs(telemetry),
 )
 
@@ -1569,6 +1623,7 @@ async def ask(
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("ambiguous", None, False)
@@ -1596,6 +1651,8 @@ async def ask(
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
+                            recall_trace=recall_trace,
                             **_telemetry_response_kwargs(telemetry),
 )
 
@@ -1681,6 +1738,7 @@ async def ask(
             engine_mode=engine_mode,
             sc_votes=sc_votes,
             **s2sql_fields,
+                    execution_trace=execution_trace,
                     **_telemetry_audit_kwargs(telemetry),
 )
         await _record_success_memory(
@@ -1721,6 +1779,8 @@ async def ask(
             sandbox_code=sandbox_code,
             insights=insights,
             snapshot_id=snapshot_id,
+                    execution_trace=execution_trace,
+                    recall_trace=recall_trace,
                     **_telemetry_response_kwargs(telemetry),
 )
     except DegradedMetricError as exc:
@@ -1750,6 +1810,7 @@ async def ask(
                 cache_hit=cache_hit,
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -1778,6 +1839,8 @@ async def ask(
             degraded_pools=degraded_pools,
             engine_mode=engine_mode,
             sc_votes=sc_votes,
+                    execution_trace=execution_trace,
+                    recall_trace=recall_trace,
                     **_telemetry_response_kwargs(telemetry),
 )
     except Exception as exc:  # noqa: BLE001 - 统一转为结构化错误并记录审计日志
@@ -1806,6 +1869,7 @@ async def ask(
                 cache_hit=cache_hit,
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001 - 审计写入失败不覆盖原始错误响应
@@ -1834,6 +1898,8 @@ async def ask(
             cache_hit=cache_hit,
             engine_mode=engine_mode,
             sc_votes=sc_votes,
+                    execution_trace=execution_trace,
+                    recall_trace=recall_trace,
                     **_telemetry_response_kwargs(telemetry),
 )
 
@@ -1980,7 +2046,10 @@ async def parse_query(
         rewritten_question,
         alternatives,
     ) = _unpack_parse_result(parsed)
-    s2sql_fields = _extract_s2sql_fields(_parse_extras(parsed))
+    parse_extras = _parse_extras(parsed)
+    s2sql_fields = _extract_s2sql_fields(parse_extras)
+    recall_trace = _extract_recall_trace(parse_extras)
+    execution_trace = {"recall_trace": recall_trace}
     status = str(dsl.status)
 
     compiled: Any = None
@@ -2095,6 +2164,8 @@ async def parse_query(
         "question": question,
         "intent_type": intent_type,
         "change_notes": change_notes,
+        "recall_trace": recall_trace,
+        "execution_trace": execution_trace,
     }
 
 
@@ -2157,6 +2228,8 @@ async def execute_parse_artifact(
     if not isinstance(change_notes, list):
         change_notes = []
     intent_type = str(record.get("intent_type") or "NEW_QUERY")
+    recall_trace: dict[str, Any] = _empty_recall_trace()
+    execution_trace: dict[str, Any] = {"recall_trace": recall_trace}
 
     resolved_session_id: str | None = None
     turn_index: int | None = None
@@ -2242,6 +2315,7 @@ async def execute_parse_artifact(
             parsed_s2sql=parsed_s2sql,
             corrected_s2sql=corrected_s2sql,
             sc_consensus_score=sc_consensus_score,
+            execution_trace=execution_trace,
             **_telemetry_audit_kwargs(telemetry),
         )
         await _record_success_memory(
@@ -2287,6 +2361,8 @@ async def execute_parse_artifact(
             "duration_ms": duration,
             "error": None,
             "zero_result_diagnosis": zero_diagnosis,
+            "execution_trace": execution_trace,
+            "recall_trace": recall_trace,
             **_telemetry_response_kwargs(telemetry),
         }
     except Exception as exc:  # noqa: BLE001 - 统一结构化错误并记录审计
@@ -2316,6 +2392,7 @@ async def execute_parse_artifact(
                 parsed_s2sql=parsed_s2sql,
                 corrected_s2sql=corrected_s2sql,
                 sc_consensus_score=sc_consensus_score,
+                execution_trace=execution_trace,
                 **_telemetry_audit_kwargs(telemetry),
             )
         except Exception:  # noqa: BLE001
@@ -2355,6 +2432,8 @@ async def execute_parse_artifact(
             "duration_ms": duration,
             "error": error_message,
             "zero_result_diagnosis": None,
+            "execution_trace": execution_trace,
+            "recall_trace": recall_trace,
             **_telemetry_response_kwargs(telemetry),
         }
 
@@ -2402,6 +2481,8 @@ async def stream_ask_events(
     cache_hit = False
     datasource_id: str | None = None
     telemetry: dict[str, Any] = _normalize_telemetry({})
+    recall_trace: dict[str, Any] = _empty_recall_trace()
+    execution_trace: dict[str, Any] = {"recall_trace": recall_trace}
 
     try:
         resolved_session_id, context = _resolve_turn_session(auth_user, session_id)
@@ -2411,7 +2492,7 @@ async def stream_ask_events(
             1,
             "理解问题与上下文",
             "running",
-            "正在召回字段池并解析查询意图...",
+            "正在召回语义字段并解析查询意图...",
             0,
             None,
             ["cokeai 语义解析"],
@@ -2438,7 +2519,10 @@ async def stream_ask_events(
             rewritten_question,
             alternative_interpretations,
         ) = _unpack_parse_result(_parsed)
-        s2sql_fields = _extract_s2sql_fields(_parse_extras(_parsed))
+        parse_extras = _parse_extras(_parsed)
+        s2sql_fields = _extract_s2sql_fields(parse_extras)
+        recall_trace = _extract_recall_trace(parse_extras)
+        execution_trace = {"recall_trace": recall_trace}
         effective_rewritten_question = (
             str(rewritten_question or "").strip() or question
         )
@@ -2452,7 +2536,7 @@ async def stream_ask_events(
                 "多轮继承" if inherited_context else None
             )
             semantic_summary = (
-                f"命中 {len(recalled_ids)} 个指标字段池 · "
+                f"命中 {len(recalled_ids)} 个指标语义字段 · "
                 + (
                     "相关指标处于维护降级"
                     if is_degraded_dsl
@@ -2463,7 +2547,7 @@ async def stream_ask_events(
                 semantic_summary += (
                     f" · 已结合上轮理解为：{effective_rewritten_question}"
                 )
-            semantic_tags = [f"召回 {len(recalled_ids)} 个字段池", f"意图 {intent_type}"]
+            semantic_tags = [f"召回 {len(recalled_ids)} 个语义字段", f"意图 {intent_type}"]
             if is_degraded_dsl:
                 semantic_tags.append("维护降级")
             yield "stage", _emit_stage(
@@ -2476,6 +2560,7 @@ async def stream_ask_events(
                 semantic_badge,
                 semantic_tags,
                 rewritten_question=effective_rewritten_question,
+                recall_trace=recall_trace,
             )
             status = str(dsl.status)
             audit_status = "DEGRADED" if is_degraded_dsl else status
@@ -2522,6 +2607,7 @@ async def stream_ask_events(
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
             observe_query("degraded" if is_degraded_dsl else status, None, False)
@@ -2583,28 +2669,28 @@ async def stream_ask_events(
         if grounding["ambiguous_filters"]:
             semantic_badge = "实体消歧"
             semantic_summary = (
-                f"命中 {len(recalled_ids)} 个指标字段池 · 实体存在多候选，已触发消歧"
+                f"命中 {len(recalled_ids)} 个指标语义字段 · 实体存在多候选，已触发消歧"
             )
             semantic_tags = [
-                f"召回 {len(recalled_ids)} 个字段池",
+                f"召回 {len(recalled_ids)} 个语义字段",
                 f"意图 {intent_type}",
                 "实体消歧",
             ]
         elif inherited_context:
             semantic_badge = "多轮继承"
             semantic_summary = (
-                f"命中 {len(recalled_ids)} 个指标字段池 · 多轮继承上一轮口径"
+                f"命中 {len(recalled_ids)} 个指标语义字段 · 多轮继承上一轮口径"
                 f" · 已结合上轮理解为：{effective_rewritten_question}"
             )
             semantic_tags = [
-                f"召回 {len(recalled_ids)} 个字段池",
+                f"召回 {len(recalled_ids)} 个语义字段",
                 f"意图 {intent_type}",
                 "多轮继承",
             ]
         else:
             semantic_badge = None
-            semantic_summary = f"命中 {len(recalled_ids)} 个指标字段池 · 新建查询上下文"
-            semantic_tags = [f"召回 {len(recalled_ids)} 个字段池", f"意图 {intent_type}"]
+            semantic_summary = f"命中 {len(recalled_ids)} 个指标语义字段 · 新建查询上下文"
+            semantic_tags = [f"召回 {len(recalled_ids)} 个语义字段", f"意图 {intent_type}"]
         yield "stage", _emit_stage(
             "SEMANTIC_PARSE",
             1,
@@ -2615,6 +2701,7 @@ async def stream_ask_events(
             semantic_badge,
             semantic_tags,
             rewritten_question=effective_rewritten_question,
+            recall_trace=recall_trace,
         )
         if grounding["ambiguous_filters"]:
             message = _ambiguous_message(grounding["ambiguous_filters"])
@@ -2654,7 +2741,8 @@ async def stream_ask_events(
                     engine_mode=engine_mode,
                     sc_votes=sc_votes,
                     **s2sql_fields,
-                                    **_telemetry_audit_kwargs(telemetry),
+                                    execution_trace=execution_trace,
+                            **_telemetry_audit_kwargs(telemetry),
 )
             except Exception:  # noqa: BLE001
                 logger.exception("写入消歧审计日志失败")
@@ -2693,7 +2781,7 @@ async def stream_ask_events(
                 "正在锁定数据表并校验跨库与故障转移...",
                 0,
                 None,
-                ["字段池路由", "防膨胀守卫"],
+                ["语义字段路由", "防膨胀守卫"],
             )
             route_plan_dsl = (
                 dsl.analysis_plan.base_fetch_dsl
@@ -2770,7 +2858,7 @@ async def stream_ask_events(
                 "正在锁定数据表并校验跨库与故障转移...",
                 0,
                 None,
-                ["字段池路由", "防膨胀守卫"],
+                ["语义字段路由", "防膨胀守卫"],
             )
             plan = route_query(
                 dsl,
@@ -3048,6 +3136,8 @@ async def stream_ask_events(
             "sandbox_code": sandbox_code,
             "insights": insights,
             "is_truncated": is_truncated_current,
+            "execution_trace": execution_trace,
+            "recall_trace": recall_trace,
         }
         if complex_mode:
             result_payload["base_fetch_dsl"] = execution.get("base_fetch_dsl")
@@ -3275,6 +3365,7 @@ async def stream_ask_events(
                 aggregation_scope=aggregation_scope_final,
                 rls_scope_text=rls_scope_text,
                 **s2sql_fields,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001 - 审计失败不影响已产出结果与 done 事件
@@ -3322,6 +3413,7 @@ async def stream_ask_events(
                 cache_hit=cache_hit,
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -3373,6 +3465,7 @@ async def stream_ask_events(
                 cache_hit=cache_hit,
                 engine_mode=engine_mode,
                 sc_votes=sc_votes,
+                            execution_trace=execution_trace,
                             **_telemetry_audit_kwargs(telemetry),
 )
         except Exception:  # noqa: BLE001
@@ -3709,6 +3802,13 @@ def list_audit_logs(limit: int = 20) -> list[dict[str, Any]]:
                 "is_truncated": bool(row.get("is_truncated", False)),
                 "aggregation_scope": row.get("aggregation_scope"),
                 "rls_scope_text": row.get("rls_scope_text"),
+                "execution_trace": _json_value(row.get("execution_trace_json")),
+                "execution_trace_json": _json_value(row.get("execution_trace_json")),
+                "recall_trace": (
+                    (_json_value(row.get("execution_trace_json")) or {}).get("recall_trace")
+                    if isinstance(_json_value(row.get("execution_trace_json")), dict)
+                    else None
+                ),
             }
         )
     return logs

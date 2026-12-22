@@ -69,7 +69,7 @@ _VAGUE_KEYWORDS = (
     "分析一下",
 )
 
-# 需要按合计口径聚合的可加性元数据取值（全部来自字段池元数据，不写死业务指标）
+# 需要按合计口径聚合的可加性元数据取值（全部来自语义字段元数据，不写死业务指标）
 _ADDITIVE_VALUES = {"ADDITIVE", "SEMI_ADDITIVE_LAST", "SEMI_ADDITIVE_AVG"}
 # 明确表达“按日/逐日”时间序列诉求的问句线索
 _TIME_SERIES_CUES = (
@@ -157,6 +157,7 @@ class ParseDslTurnResult:
     triggered_rules: list[dict[str, Any]] = field(default_factory=list)
     matched_field_groups: list[dict[str, Any]] = field(default_factory=list)
     filtered_noise_count: int = 0
+    recall_trace: dict[str, Any] = field(default_factory=dict)
 
 
 # Phase 8 Mock 多路 DSL 投票漂移钩子（支撑 A2 对照组单测）
@@ -291,7 +292,7 @@ def _extract_json_text(content: str) -> str:
 
 
 def _build_maintenance_degraded_dsl(question: str) -> QueryDSL | None:
-    """问句强命中熔断字段池且无健康替代时，构造 MAINTENANCE_DEGRADED DSL。"""
+    """问句强命中熔断语义字段且无健康替代时，构造 MAINTENANCE_DEGRADED DSL。"""
     hits = recall_service.match_broken_pools(question)
     if not hits:
         return None
@@ -312,7 +313,7 @@ def _build_maintenance_degraded_dsl(question: str) -> QueryDSL | None:
                 "pool_name": str(hit.get("pool_name") or pool_id),
                 "synonyms": list(hit.get("synonyms") or []),
                 "domain_id": str(hit.get("domain_id") or ""),
-                "reason": str(hit.get("reason") or "字段池已熔断维护"),
+                "reason": str(hit.get("reason") or "语义字段已熔断维护"),
                 "matched_term": str(hit.get("matched_term") or ""),
             }
         )
@@ -357,7 +358,7 @@ async def _parse_dsl_with_openai(
     if not allowed_ids:
         return QueryDSL(
             status="OUT_OF_SCOPE",
-            clarification_msg="没有召回到可用的字段池，请换一种更贴近业务数据的问法。",
+            clarification_msg="没有召回到可用的语义字段，请换一种更贴近业务数据的问法。",
         )
 
     schema = build_dynamic_dsl_schema(allowed_ids)
@@ -498,7 +499,7 @@ async def _parse_dsl_with_openai(
             question, recalled_pools, domains=domains, grounding=value_grounding
         )
 
-    # 双保险：动态 Schema 已限制枚举，这里再校验一次字段池白名单
+    # 双保险：动态 Schema 已限制枚举，这里再校验一次语义字段白名单
     unknown_pools = [pid for pid in dsl.collect_pool_ids() if pid not in set(allowed_ids)]
     if unknown_pools:
         return QueryDSL(
@@ -507,7 +508,7 @@ async def _parse_dsl_with_openai(
             value_grounding=value_grounding,
         )
     # 宽松兜底：真实模型对新注册动态字段偶发误判 OUT_OF_SCOPE 时，
-    # 若确定性规则可基于已召回字段池解析为 READY，则以确定性结果为准。
+    # 若确定性规则可基于已召回语义字段解析为 READY，则以确定性结果为准。
     if dsl.status == "OUT_OF_SCOPE" and not any(
         keyword in question for keyword in _OUT_OF_SCOPE_KEYWORDS
     ):
@@ -529,7 +530,7 @@ async def _parse_dsl_with_openai(
 def _catalog_for_recall(
     recalled_pools: list[dict[str, Any]] | None,
 ) -> dict[str, dict[str, Any]]:
-    """基于内存快照构建当前解析可用的字段池目录（限定在召回集合内并过滤噪声列）。"""
+    """基于内存快照构建当前解析可用的语义字段目录（限定在召回集合内并过滤噪声列）。"""
     catalog = {
         pool_id: pool
         for pool_id, pool in recall_service.get_catalog().items()
@@ -560,7 +561,7 @@ def _catalog_for_recall(
 def _match_terms(
     question: str, catalog: dict[str, dict[str, Any]]
 ) -> dict[str, tuple[int, str]]:
-    """动态匹配问句中出现的字段池名称/同义词，返回 pool_id -> (位置, 命中词)。"""
+    """动态匹配问句中出现的语义字段名称/同义词，返回 pool_id -> (位置, 命中词)。"""
     matched: dict[str, tuple[int, str]] = {}
     for pool_id, pool in catalog.items():
         terms: list[str] = []
@@ -726,7 +727,7 @@ def _build_time_range(
 
 
 def _choose_agg(question: str, pool: dict[str, Any]) -> str:
-    """按字段池元数据选择聚合方式（公式池不再套聚合，可加性指标默认求和）。"""
+    """按语义字段元数据选择聚合方式（公式池不再套聚合，可加性指标默认求和）。"""
     if str(pool.get("pool_kind") or "BASE").upper() == "FORMULA":
         return "NONE"
     if str(pool.get("data_type") or "").upper() != "NUMBER":
@@ -892,7 +893,7 @@ def _extract_numeric_conditions(
     matched: dict[str, tuple[int, str]],
     catalog: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """从问句提取通用数值比较条件（如“使用率大于等于80%”），挂到最近的度量字段池。"""
+    """从问句提取通用数值比较条件（如“使用率大于等于80%”），挂到最近的度量语义字段。"""
     events: list[tuple[int, str, str, str | None]] = []
     for op, pattern in _NUMERIC_COMPARATORS:
         regex = re.compile(rf"(?:{pattern})\s*(\d+(?:\.\d+)?)\s*(亿|万)?\s*%?")
@@ -934,7 +935,7 @@ def _extract_numeric_conditions(
 
 
 def _generic_config_terms(catalog: dict[str, dict[str, Any]]) -> list[str]:
-    """收集配置中的通用业务词（字段池名/同义词/枚举标签/业务域名称），用于过滤泛化实体匹配。"""
+    """收集配置中的通用业务词（语义字段名/同义词/枚举标签/业务域名称），用于过滤泛化实体匹配。"""
     terms: list[str] = []
     for pool in catalog.values():
         pool_name = str(pool.get("pool_name") or "").strip()
@@ -963,7 +964,7 @@ def _extract_entity_conditions(
     question: str,
     catalog: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """基于快照实体记录识别模糊实体名，挂到绑定实体索引键的字段池。"""
+    """基于快照实体记录识别模糊实体名，挂到绑定实体索引键的语义字段。"""
     generic_terms = _generic_config_terms(catalog)
     conditions: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -1021,7 +1022,7 @@ def _extract_code_condition(
     question: str,
     catalog: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """识别编码类实体片段，挂到语义为“代码/编码/编号”的维度字段池。"""
+    """识别编码类实体片段，挂到语义为“代码/编码/编号”的维度语义字段。"""
     match = _GENERIC_CODE_PATTERN.search(question)
     if not match:
         return None
@@ -1272,7 +1273,7 @@ def _parse_dsl_mock_impl(
             value_grounding=grounding,
         )
 
-    # 0. 强命中已熔断字段池：无健康替代时返回维护降级提示
+    # 0. 强命中已熔断语义字段：无健康替代时返回维护降级提示
     degraded = _build_maintenance_degraded_dsl(q)
     if degraded is not None:
         degraded.value_grounding = grounding
@@ -1302,10 +1303,10 @@ def _parse_dsl_mock_impl(
             if scoped:
                 catalog = scoped
 
-    # 2. 动态匹配字段池名称/同义词（不写死词表）
+    # 2. 动态匹配语义字段名称/同义词（不写死词表）
     matched = _match_terms(q, catalog)
     # 2.1 多业务域同时命中时（如跨库共存场景下问句同时出现通用词），
-    #     以实际命中字段池所属业务域收敛目录，避免无关业务域的同名时间轴池
+    #     以实际命中语义字段所属业务域收敛目录，避免无关业务域的同名时间轴池
     #     （例如 PG 与 ClickHouse 均存在“交易日期”）被误选为 time_pool_id
     if matched:
         matched_domain_ids = {
@@ -1368,7 +1369,7 @@ def _parse_dsl_mock_impl(
             matched_ids = list(matched.keys())
     is_complex = _is_complex_analysis_question(q)
 
-    # 3. 模糊问句反问（命中模糊词但未命中任何具体指标字段池）
+    # 3. 模糊问句反问（命中模糊词但未命中任何具体指标语义字段）
     if "收益" in q and not _matched_pool_has_keyword(q, catalog, matched_ids, "收益"):
         return QueryDSL(
             status="NEED_CLARIFICATION",
@@ -1475,7 +1476,7 @@ def _parse_dsl_mock_impl(
             matched[default_pool] = (0, str(catalog[default_pool].get("pool_name") or "维度"))
 
     # 6. 选择字段排序：维度字段在前，度量字段在后，均保持问句出现顺序
-    # 仅作为负向枚举筛选提及的字段池不进入 SELECT，避免把过滤维度误当输出列
+    # 仅作为负向枚举筛选提及的语义字段不进入 SELECT，避免把过滤维度误当输出列
     select_candidate_ids = [
         pool_id for pool_id in matched_ids if pool_id not in enum_negative_only_pools
     ] or matched_ids
@@ -1883,7 +1884,7 @@ def _catalog_for_turn(
     recalled_pools: list[dict[str, Any]] | None,
     previous_dsl: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """多轮修改使用全量内存目录，并合并本轮召回与上一轮涉及的字段池。"""
+    """多轮修改使用全量内存目录，并合并本轮召回与上一轮涉及的语义字段。"""
     catalog = recall_service.get_catalog()
     for pool in recalled_pools or []:
         pool_id = str(pool.get("pool_id") or "")
@@ -1916,7 +1917,7 @@ def _merge_recalled_pools(
     recalled_pools: list[dict[str, Any]] | None,
     previous_dsl: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    """为 OpenAI 动态 Schema 合并上一轮字段池，避免增量修改被当前召回裁剪。"""
+    """为 OpenAI 动态 Schema 合并上一轮语义字段，避免增量修改被当前召回裁剪。"""
     merged = [copy.deepcopy(pool) for pool in (recalled_pools or [])]
     seen = {str(pool.get("pool_id") or "") for pool in merged}
     catalog = _catalog_for_turn(recalled_pools, previous_dsl)
@@ -1931,7 +1932,7 @@ def _merge_recalled_pools(
 def _merge_pool_lists(
     *groups: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """按 pool_id 去重合并多组召回字段池（保留先出现顺序）。"""
+    """按 pool_id 去重合并多组召回语义字段（保留先出现顺序）。"""
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
     for group in groups:
@@ -2109,7 +2110,7 @@ def _enum_mentions_with_polarity(
 ) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
     """按子句极性提取问句中的枚举标签，返回 (正向命中, 负向命中) 列表。
 
-    - 标签取自字段池 metadata.enum_values 的键（不写死业务词表）；
+    - 标签取自语义字段 metadata.enum_values 的键（不写死业务词表）；
     - 负向判定：标签所在子句（以标点切分）中，标签之前出现剔除/排除类提示词；
     - 其余一律视为正向命中。
     """
@@ -2528,7 +2529,7 @@ def _apply_mock_followup(
     allowed_ids = set(catalog.keys()) | _previous_pool_ids(previous_dsl)
     unknown = [pool_id for pool_id in dsl.collect_pool_ids() if pool_id not in allowed_ids]
     if unknown:
-        raise ValueError(f"增量 DSL 引用了未知字段池：{unknown}")
+        raise ValueError(f"增量 DSL 引用了未知语义字段：{unknown}")
     return dsl, notes
 
 
@@ -2643,7 +2644,7 @@ async def _parse_dsl_with_intent_core(
     if intent not in {"NEW_QUERY", "MODIFY_PREVIOUS", "RESET_CONTEXT"}:
         intent = "NEW_QUERY"
 
-    # 将 rewritten_question 送入 recall_service 做完整指标召回，补齐上一轮字段池
+    # 将 rewritten_question 送入 recall_service 做完整指标召回，补齐上一轮语义字段
     if intent == "MODIFY_PREVIOUS" and rewritten_q != q:
         rewritten_domains = recall_service.match_domains(rewritten_q)
         if rewritten_domains:
@@ -2664,7 +2665,7 @@ async def _parse_dsl_with_intent_core(
             ParseDslTurnResult(
                 dsl=degraded_dsl,
                 intent_type="NEW_QUERY",
-                change_notes=["命中已熔断字段池，返回 MAINTENANCE_DEGRADED 维护降级提示"],
+                change_notes=["命中已熔断语义字段，返回 MAINTENANCE_DEGRADED 维护降级提示"],
             ),
             grounding,
         )
@@ -2729,7 +2730,7 @@ async def _parse_dsl_with_intent_core(
                     if pool_id not in allowed_ids
                 ]
                 if unknown:
-                    raise ValueError(f"增量 DSL 引用了未知字段池：{unknown}")
+                    raise ValueError(f"增量 DSL 引用了未知语义字段：{unknown}")
                 if dsl.status != "READY":
                     raise ValueError(f"模型增量解析未返回 READY 状态：{dsl.status}")
                 return _with_grounding(
@@ -3062,6 +3063,7 @@ async def parse_dsl_with_intent(
     triggered_rules: list[dict[str, Any]] | None = None,
     matched_field_groups: list[dict[str, Any]] | None = None,
     filtered_noise_count: int | None = None,
+    recall_trace: dict[str, Any] | None = None,
 ) -> ParseDslTurnResult:
     """多轮语义解析入口：上下文改写 + 召回 + 路由 + DSL/S2SQL 双引擎策略。"""
     q = (question or "").strip()
@@ -3200,6 +3202,16 @@ async def parse_dsl_with_intent(
     result.triggered_rules = resolved_triggered_rules
     result.matched_field_groups = resolved_matched_groups
     result.filtered_noise_count = resolved_noise_count
+    if recall_trace is None:
+        recall_trace = recall_service.build_recall_trace(
+            effective_q,
+            recalled_pools,
+            domains=domains,
+            matched_field_groups=resolved_matched_groups,
+            triggered_rules=resolved_triggered_rules,
+            grounding=result.value_grounding,
+        )
+    result.recall_trace = dict(recall_trace or {})
     if result.dsl is not None:
         result.dsl.triggered_rules = resolved_triggered_rules
         result.dsl.matched_field_groups = resolved_matched_groups

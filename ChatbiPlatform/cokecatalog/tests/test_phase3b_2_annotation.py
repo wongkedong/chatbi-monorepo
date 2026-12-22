@@ -205,7 +205,7 @@ def test_validate_dsl_dryrun_valid_and_invalid_pool() -> None:
     assert body["valid"] is False
     assert body["compiled_sql"] is None
     assert "pool_not_exist_xyz" in (body["error"] or "")
-    assert "字段池" in (body["error"] or "")
+    assert "语义字段" in (body["error"] or "")
 
 
 def test_annotate_promotes_to_golden_and_few_shot() -> None:

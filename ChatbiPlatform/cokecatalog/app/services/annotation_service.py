@@ -730,7 +730,7 @@ def _fallback_prompt(
         system_prompt = (
             "你是金融智能问数平台的语义解析器。你只能输出一个符合 QueryDSL JSON Schema "
             "的 JSON 对象，严禁输出 SQL、严禁输出任何解释文字。\n"
-            "1. 所有 pool_id、time_pool_id 必须严格取自召回字段池清单，禁止编造不存在的字段池。\n"
+            "1. 所有 pool_id、time_pool_id 必须严格取自召回语义字段清单，禁止编造不存在的语义字段。\n"
             "2. 不输出 group_by 字段（由确定性编译器自动推导）；filters.conditions[].value 必须为数组。\n"
             "3. 时间范围 type 只能为 LATEST、RELATIVE、YTD、ABSOLUTE。\n"
             "4. 衍生公式池直接引用其 pool_id，不要再套聚合函数。"

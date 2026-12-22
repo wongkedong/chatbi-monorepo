@@ -7,7 +7,7 @@
   RLS 列；
 - 自动提取路径上每条边的 ``relation_label`` / ``cardinality`` 并拼装结构化
   关系提示；
-- 严格跳过任何处于 ``BROKEN`` / 非 ACTIVE 状态的对象与已熔断字段池。
+- 严格跳过任何处于 ``BROKEN`` / 非 ACTIVE 状态的对象与已熔断语义字段。
 """
 
 from __future__ import annotations
@@ -287,7 +287,7 @@ def reload_snapshot(
     broken_pools: list[dict[str, Any]] | None = None,
     broken_pool_ids: list[str] | set[str] | None = None,
 ) -> int:
-    """刷新内存关系图与对象/字段池元数据，返回有效关系边数量。"""
+    """刷新内存关系图与对象/语义字段元数据，返回有效关系边数量。"""
     normalized_relations: list[dict[str, Any]] = []
     seen_edges: set[tuple[Any, ...]] = set()
     for raw in relations or []:
@@ -603,7 +603,7 @@ def complete_topology(
                 entry["pool_id"] = str(entry.get("pool_id") or pool_id)
                 catalog[str(pool_id)] = entry
 
-    # 1. 过滤命中字段池与熔断对象
+    # 1. 过滤命中语义字段与熔断对象
     filtered: list[dict[str, Any]] = []
     skipped_broken: list[str] = []
     object_meta_loaded = bool(base_objects)
@@ -756,7 +756,7 @@ def complete_topology(
             ):
                 return None, mapping, obj_meta
             return pool_id, mapping, obj_meta
-        # 尝试从字段池目录按池名/对象映射反查
+        # 尝试从语义字段目录按池名/对象映射反查
         for pool_id, entry in catalog.items():
             if pool_id in base_broken_pools or _is_noise_pool_entry(entry):
                 continue
@@ -821,7 +821,7 @@ def complete_topology(
                 if mapping is not None and mapping.get("pool_id") in base_broken_pools:
                     continue
                 if not pool_id and mapping is None:
-                    # 仍尝试查找同名字段池（按 pool_name 精确）
+                    # 仍尝试查找同名语义字段（按 pool_name 精确）
                     for candidate_pool_id, entry in catalog.items():
                         if candidate_pool_id in base_broken_pools or _is_noise_pool_entry(entry):
                             continue

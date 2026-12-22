@@ -93,7 +93,7 @@ def _collect_dsl_pool_ids(dsl_json: Any) -> list[str]:
 
 
 def _detect_degraded_dependencies(dsl_json: Any) -> list[dict[str, Any]]:
-    """检查订阅 DSL 涉及字段池是否处于熔断维护态，返回命中池信息列表。"""
+    """检查订阅 DSL 涉及语义字段是否处于熔断维护态，返回命中池信息列表。"""
     pool_ids = _collect_dsl_pool_ids(dsl_json)
     if not pool_ids:
         return []
@@ -115,7 +115,7 @@ def _detect_degraded_dependencies(dsl_json: Any) -> list[dict[str, Any]]:
                 "pool_name": str(info.get("pool_name") or pool_id),
                 "synonyms": [str(item) for item in (info.get("synonyms") or [])],
                 "domain_id": str(info.get("domain_id") or ""),
-                "reason": str(info.get("reason") or "字段池已熔断维护"),
+                "reason": str(info.get("reason") or "语义字段已熔断维护"),
             }
         )
     return degraded
@@ -627,7 +627,7 @@ async def execute_subscription(
     question = str(row.get("question") or "")
     trace_id = uuid.uuid4().hex
 
-    # Phase 3B-1：执行前检查依赖字段池健康态，熔断时阻断推数并记录治理失败日志
+    # Phase 3B-1：执行前检查依赖语义字段健康态，熔断时阻断推数并记录治理失败日志
     degraded_pools = _detect_degraded_dependencies(row.get("dsl_json"))
     if degraded_pools:
         latency_ms = int((time.perf_counter() - started) * 1000)

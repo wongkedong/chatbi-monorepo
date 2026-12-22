@@ -517,7 +517,7 @@ def test_06_system_prompt_injects_candidates_and_rules() -> None:
     assert "NEED_CLARIFICATION" in prompt
     assert "OUT_OF_SCOPE" in prompt
     assert "Few-Shot" in prompt
-    assert "时间轴字段池" in prompt
+    assert "时间轴语义字段" in prompt
 
 
 # ---------------------------------------------------------------------------

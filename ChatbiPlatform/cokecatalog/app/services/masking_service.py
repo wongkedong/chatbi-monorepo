@@ -2,7 +2,7 @@
 
 支持规则：``NONE | PHONE | ID_CARD | NAME | EMAIL | HASH``。
 - 严格在 ``cokecatalog`` 返回数据给前端与发送 ``rows_preview`` 给 ``cokeai`` 之前执行；
-- 按字段池 ``unmask_roles`` 与当前用户角色比对：命中明文角色返回明文，否则执行确定性脱敏；
+- 按语义字段 ``unmask_roles`` 与当前用户角色比对：命中明文角色返回明文，否则执行确定性脱敏；
 - 相同输入始终得到相同脱敏结果（HASH 使用 SHA-256），无随机盐。
 """
 

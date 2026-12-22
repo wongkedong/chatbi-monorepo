@@ -1,6 +1,6 @@
 """两轮 S2SQL 解析与 OnePassSC 自洽投票（SuperSonic 工程范式，纯内存/只读检索）。
 
-- 第一轮（规则快速收敛）：复用 Phase 7B 字段池/字典/主数据锚定元数据，按
+- 第一轮（规则快速收敛）：复用 Phase 7B 语义字段/字典/主数据锚定元数据，按
   ``STRICT -> MODERATE -> LOOSE`` 收集高置信度语义候选，跳过 SQL 生成；
 - 第二轮（LLM / Mock 生成 + OnePassSC 并发投票）：并发生成 ``sc_votes`` 路扁平
   S2SQL（不写物理表名、不写 JOIN、不写 RLS），单路语法失败且温度 0 时自动以

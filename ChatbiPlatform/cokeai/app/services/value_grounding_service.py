@@ -400,7 +400,7 @@ def get_snapshot_summary() -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
-# 字典归属字段池解析
+# 字典归属语义字段解析
 # ---------------------------------------------------------------------------
 
 
@@ -410,7 +410,7 @@ def _dict_pool_ids(
     display_label: str,
     catalog: dict[str, dict[str, Any]],
 ) -> list[str]:
-    """按 dict_id 绑定优先、枚举值兜底解析字典项归属的字段池。"""
+    """按 dict_id 绑定优先、枚举值兜底解析字典项归属的语义字段。"""
     bound = [
         pool_id
         for pool_id, pool in catalog.items()
@@ -595,7 +595,7 @@ def _resolve_roles_for_entity(
         pool_id = _role_pool_for_keyword(keyword, role_pool_ids, catalog)
         if pool_id:
             keyword_pool_map[keyword] = pool_id
-    # 字段池自身名称/同义词也作为直接角色线索（如“托管行/发行主体”直接出现在问句）
+    # 语义字段自身名称/同义词也作为直接角色线索（如“托管行/发行主体”直接出现在问句）
     for pool_id in role_pool_ids:
         pool = catalog.get(pool_id) or {}
         for cue in [pool.get("pool_name"), *_as_list(pool.get("synonyms"))]:
@@ -950,7 +950,7 @@ def anchored_pool_ids(
     grounding: ValueGroundingResult | None,
     catalog: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """返回值级锚定命中的全部目标字段池 ID（供混合召回强制提权）。"""
+    """返回值级锚定命中的全部目标语义字段 ID（供混合召回强制提权）。"""
     if grounding is None:
         return []
     resolved_catalog = _resolve_catalog(catalog)
@@ -1017,14 +1017,14 @@ def build_prompt_hint(grounding: ValueGroundingResult | None) -> str:
     lines: list[str] = []
     for match in grounding.dict_matches:
         lines.append(
-            f"- 标准字典锚定：问句“{match.matched_text}” -> 字段池 {match.pool_id} = "
+            f"- 标准字典锚定：问句“{match.matched_text}” -> 语义字段 {match.pool_id} = "
             f"标准逻辑码 {match.logical_code}（展示名：{match.display_label}，字典 {match.dict_id}）"
         )
     for match in grounding.master_matches:
         if match.resolved_pool_id:
             trigger = f"，触发词“{match.trigger_keyword}”" if match.trigger_keyword else ""
             lines.append(
-                f"- 主数据锚定：问句“{match.matched_text}” -> 字段池 {match.resolved_pool_id} = "
+                f"- 主数据锚定：问句“{match.matched_text}” -> 语义字段 {match.resolved_pool_id} = "
                 f"规范值 “{match.canonical_value}”（实体 {match.entity_id}，角色 {match.resolved_role_label}{trigger}）"
             )
         elif match.ambiguous_roles:

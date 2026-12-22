@@ -4,9 +4,86 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 EngineMode = Literal["DSL", "S2SQL", "AUTO"]
+
+
+class RecallTraceEntity(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    entity_id: str = ""
+    entity_name: str = ""
+    reason: str = ""
+
+
+class RecallTraceFieldGroup(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    group_id: str = ""
+    group_name: str = ""
+    entity_name: str = ""
+    reason: str = ""
+
+
+class RecallTraceField(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    pool_id: str = ""
+    field_name: str = ""
+    entity_name: str = ""
+    group_name: str = ""
+    field_role: str = "DIMENSION"
+    source_channel: str = "BM25_EXACT"
+    score: float = 0.0
+    reason: str = ""
+
+
+class RecallTraceValueGrounding(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    raw_text: str = ""
+    matched_value: str = ""
+    field_name: str = ""
+    source: str = "MASTER_VALUE"
+    reason: str = ""
+
+
+class RecallTraceBusinessRule(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    rule_id: str = ""
+    rule_name: str = ""
+    rule_type: str = ""
+    reason: str = ""
+
+
+class RecallTraceFilteredNoise(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    count: int = 0
+    samples: list[str] = Field(default_factory=list)
+
+
+class RecallTracePayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    entities: list[RecallTraceEntity] = Field(default_factory=list)
+    field_groups: list[RecallTraceFieldGroup] = Field(default_factory=list)
+    fields: list[RecallTraceField] = Field(default_factory=list)
+    value_groundings: list[RecallTraceValueGrounding] = Field(default_factory=list)
+    business_rules: list[RecallTraceBusinessRule] = Field(default_factory=list)
+    filtered_noise: RecallTraceFilteredNoise = Field(
+        default_factory=RecallTraceFilteredNoise
+    )
+
+
+class ExecutionTrace(BaseModel):
+    """Phase 10C：执行轨迹白盒载荷（内置确定性召回轨迹 recall_trace）。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    recall_trace: RecallTracePayload | None = None
 
 
 def _normalize_engine_mode(value: Any) -> str:
@@ -109,6 +186,8 @@ class ParseResponse(BaseModel):
     question: str = ""
     intent_type: str = "NEW_QUERY"
     change_notes: list[str] = Field(default_factory=list)
+    recall_trace: RecallTracePayload | None = None
+    execution_trace: ExecutionTrace | None = None
 
 
 class ExecuteRequest(BaseModel):
@@ -157,3 +236,5 @@ class ExecuteResponse(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     llm_latency_ms: int = 0
+    recall_trace: RecallTracePayload | None = None
+    execution_trace: ExecutionTrace | None = None

@@ -1,8 +1,8 @@
-"""元数据 CRUD 服务（PostgreSQL chatbi_meta）：字段池、数据对象、池映射、关联拓扑边。
+"""元数据 CRUD 服务（PostgreSQL chatbi_meta）：语义字段、数据对象、池映射、关联拓扑边。
 
 - 数据对象保存前通过 ``wh_ro_pool`` 执行 PostgreSQL ``EXPLAIN`` 预检并读取返回列；
-- 映射保存时强制校验同一字段池只能存在一条主映射（服务层 + 部分唯一索引双保险）；
-- 字段池增删改后通过 ``ai_client`` 异步通知 cokeai 刷新内存召回索引。
+- 映射保存时强制校验同一语义字段只能存在一条主映射（服务层 + 部分唯一索引双保险）；
+- 语义字段增删改后通过 ``ai_client`` 异步通知 cokeai 刷新内存召回索引。
 """
 
 from __future__ import annotations
@@ -195,7 +195,7 @@ def _enum_param(enum_values: Any) -> Jsonb | None:
 
 
 # ---------------------------------------------------------------------------
-# 字段池 CRUD
+# 语义字段 CRUD
 # ---------------------------------------------------------------------------
 
 
@@ -209,7 +209,7 @@ def list_pools() -> list[dict[str, Any]]:
 
 
 def get_active_pools_snapshot() -> list[dict[str, Any]]:
-    """返回所有 ACTIVE 字段池精简列表，供 cokeai 内存索引同步（兼容旧接口）。"""
+    """返回所有 ACTIVE 语义字段精简列表，供 cokeai 内存索引同步（兼容旧接口）。"""
     conn = get_meta_conn()
     try:
         rows = conn.execute(
@@ -270,7 +270,7 @@ def get_pool(pool_id: str) -> dict[str, Any]:
     finally:
         conn.close()
     if row is None:
-        raise MetaNotFoundError(f"字段池不存在：{pool_id}")
+        raise MetaNotFoundError(f"语义字段不存在：{pool_id}")
     return _row_to_pool(row)
 
 
@@ -303,15 +303,15 @@ def _validate_formula_pool_config(
     formula_expr: Any,
     formula_deps: Any,
 ) -> tuple[str | None, list[str]]:
-    """校验 FORMULA 字段池：依赖存在、不能自依赖、无循环依赖。"""
+    """校验 FORMULA 语义字段：依赖存在、不能自依赖、无循环依赖。"""
     if pool_kind != "FORMULA":
         return None, []
     expr = str(formula_expr or "").strip()
     if not expr:
-        raise MetaValidationError("FORMULA 字段池必须提供 formula_expr")
+        raise MetaValidationError("FORMULA 语义字段必须提供 formula_expr")
     deps = _normalize_formula_deps(formula_deps, expr)
     if not deps:
-        raise MetaValidationError("FORMULA 字段池必须提供公式依赖 formula_deps")
+        raise MetaValidationError("FORMULA 语义字段必须提供公式依赖 formula_deps")
 
     rows = conn.execute(
         "SELECT pool_id, pool_kind, formula_expr, formula_deps FROM meta_field_pool"
@@ -332,7 +332,7 @@ def _validate_formula_pool_config(
         if dep == pool_id:
             raise MetaValidationError(f"衍生公式池 {pool_id} 不能依赖自身")
         if dep not in all_pool_ids and dep not in graph:
-            raise MetaValidationError(f"衍生公式池 {pool_id} 依赖的字段池不存在：{dep}")
+            raise MetaValidationError(f"衍生公式池 {pool_id} 依赖的语义字段不存在：{dep}")
 
     visiting: set[str] = set()
     visited: set[str] = set()
@@ -418,7 +418,7 @@ def create_pool(payload: Any) -> dict[str, Any]:
             "SELECT 1 FROM meta_field_pool WHERE pool_id = %s", (pool_id,)
         ).fetchone()
         if exists:
-            raise MetaValidationError(f"字段池已存在：{pool_id}")
+            raise MetaValidationError(f"语义字段已存在：{pool_id}")
         if entity_id:
             entity_exists = conn.execute(
                 "SELECT 1 FROM meta_entity WHERE entity_id = %s", (entity_id,)
@@ -497,7 +497,7 @@ def create_pool(payload: Any) -> dict[str, Any]:
         raise
     except psycopg.IntegrityError as exc:
         conn.rollback()
-        raise MetaValidationError(f"字段池保存失败：{exc}") from exc
+        raise MetaValidationError(f"语义字段保存失败：{exc}") from exc
     except Exception:
         conn.rollback()
         raise
@@ -513,7 +513,7 @@ def update_pool(pool_id: str, payload: Any) -> dict[str, Any]:
             "SELECT * FROM meta_field_pool WHERE pool_id = %s", (pool_id,)
         ).fetchone()
         if existing is None:
-            raise MetaNotFoundError(f"字段池不存在：{pool_id}")
+            raise MetaNotFoundError(f"语义字段不存在：{pool_id}")
 
         updates: dict[str, Any] = {}
         for key in ("pool_name", "pool_desc", "data_type", "unit", "status", "domain_id"):
@@ -670,7 +670,7 @@ def update_pool(pool_id: str, payload: Any) -> dict[str, Any]:
         raise
     except psycopg.IntegrityError as exc:
         conn.rollback()
-        raise MetaValidationError(f"字段池更新失败：{exc}") from exc
+        raise MetaValidationError(f"语义字段更新失败：{exc}") from exc
     except Exception:
         conn.rollback()
         raise
@@ -685,7 +685,7 @@ def delete_pool(pool_id: str) -> None:
             "SELECT 1 FROM meta_field_pool WHERE pool_id = %s", (pool_id,)
         ).fetchone()
         if existing is None:
-            raise MetaNotFoundError(f"字段池不存在：{pool_id}")
+            raise MetaNotFoundError(f"语义字段不存在：{pool_id}")
         conn.execute("DELETE FROM meta_field_pool WHERE pool_id = %s", (pool_id,))
         conn.commit()
     except Exception:
@@ -1010,7 +1010,7 @@ def create_mapping(payload: Any) -> dict[str, Any]:
         if conn.execute(
             "SELECT 1 FROM meta_field_pool WHERE pool_id = %s", (pool_id,)
         ).fetchone() is None:
-            raise MetaValidationError(f"字段池不存在：{pool_id}")
+            raise MetaValidationError(f"语义字段不存在：{pool_id}")
         obj_row = conn.execute(
             "SELECT * FROM meta_data_object WHERE obj_id = %s", (obj_id,)
         ).fetchone()
@@ -1037,8 +1037,8 @@ def create_mapping(payload: Any) -> dict[str, Any]:
             ).fetchone()
             if existing_primary is not None:
                 raise MetaValidationError(
-                    f"字段池 {pool_id} 已存在主映射（mapping_id="
-                    f"{existing_primary['mapping_id']}），同一字段池只能有 1 条 is_primary=1 映射"
+                    f"语义字段 {pool_id} 已存在主映射（mapping_id="
+                    f"{existing_primary['mapping_id']}），同一语义字段只能有 1 条 is_primary=1 映射"
                 )
 
         inserted = conn.execute(
@@ -1084,7 +1084,7 @@ def delete_mapping(mapping_id: int) -> None:
 
 
 def batch_create_pools(payload: Any) -> dict[str, Any]:
-    """单事务从对象物理列批量创建字段池与映射（已存在池补充映射或跳过）。"""
+    """单事务从对象物理列批量创建语义字段与映射（已存在池补充映射或跳过）。"""
     data = _as_dict(payload)
     object_id = str(data.get("object_id") or "").strip()
     domain_id = str(data.get("domain_id") or "dom_product").strip() or "dom_product"
@@ -1205,7 +1205,7 @@ def batch_create_pools(payload: Any) -> dict[str, Any]:
                             "pool_id": pool_id,
                             "physical_col": physical_col,
                             "reason": (
-                                f"字段池已存在主映射（mapping_id="
+                                f"语义字段已存在主映射（mapping_id="
                                 f"{existing_primary['mapping_id']}）"
                             ),
                         }
@@ -3096,7 +3096,7 @@ def _validate_entity_config(conn: Any, config: dict[str, Any]) -> None:
     if conn.execute(
         "SELECT 1 FROM meta_field_pool WHERE pool_id = %s", (target_code_pool_id,)
     ).fetchone() is None:
-        raise MetaValidationError(f"目标编码字段池不存在：{target_code_pool_id}")
+        raise MetaValidationError(f"目标编码语义字段不存在：{target_code_pool_id}")
 
 
 def list_entity_configs() -> list[dict[str, Any]]:
@@ -3348,7 +3348,7 @@ def _extract_entity_records(
 
 
 def _snapshot_pool_entry(row: Any) -> dict[str, Any]:
-    """将 meta_field_pool 行转换为 AI 快照字段池结构。"""
+    """将 meta_field_pool 行转换为 AI 快照语义字段结构。"""
     return {
         "pool_id": row["pool_id"],
         "pool_name": row["pool_name"],
@@ -3384,9 +3384,9 @@ def _evaluate_pool_health(
     object_rows: list[dict[str, Any]],
     mapping_rows: list[dict[str, Any]],
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """评估 ACTIVE 字段池有效健康态，返回 (可用池 ID 列表, 熔断池条目列表)。
+    """评估 ACTIVE 语义字段有效健康态，返回 (可用池 ID 列表, 熔断池条目列表)。
 
-    - 基础字段池：至少存在 1 条指向 ACTIVE 且非 BROKEN 数据对象的映射方可用；
+    - 基础语义字段：至少存在 1 条指向 ACTIVE 且非 BROKEN 数据对象的映射方可用；
     - 衍生公式池：所有 formula_deps 依赖池均可用方可用（递归防循环）。
     """
     pools = {str(row["pool_id"]): dict(row) for row in pool_rows}
@@ -3419,7 +3419,7 @@ def _evaluate_pool_health(
         pool = pools.get(pool_id)
         if pool is None:
             availability[pool_id] = False
-            reasons[pool_id] = "字段池不存在或未启用"
+            reasons[pool_id] = "语义字段不存在或未启用"
             return False
         if pool_id in visiting:
             availability[pool_id] = False
@@ -3442,7 +3442,7 @@ def _evaluate_pool_health(
                 reason = (
                     ""
                     if available
-                    else "依赖字段池已熔断：" + "、".join(unavailable_deps)
+                    else "依赖语义字段已熔断：" + "、".join(unavailable_deps)
                 )
         else:
             mapped_objs = [
@@ -3467,13 +3467,13 @@ def _evaluate_pool_health(
                 else:
                     reason = "映射的数据对象均不可用（未启用或不存在）"
             else:
-                # 新建尚未配置映射的字段池不视为熔断，保持既有元数据热同步兼容
+                # 新建尚未配置映射的语义字段不视为熔断，保持既有元数据热同步兼容
                 available = True
                 reason = ""
         visiting.discard(pool_id)
         availability[pool_id] = available
         if not available:
-            reasons[pool_id] = reason or "字段池不可用"
+            reasons[pool_id] = reason or "语义字段不可用"
         return available
 
     for pool_id in pools:
@@ -3485,13 +3485,13 @@ def _evaluate_pool_health(
         if availability.get(pool_id):
             continue
         entry = _snapshot_pool_entry(pools[pool_id])
-        entry["reason"] = reasons.get(pool_id) or "字段池不可用"
+        entry["reason"] = reasons.get(pool_id) or "语义字段不可用"
         broken_entries.append(entry)
     return available_ids, broken_entries
 
 
 def get_broken_pool_map() -> dict[str, dict[str, Any]]:
-    """返回当前不可用（处于熔断维护态）的 ACTIVE 字段池映射。"""
+    """返回当前不可用（处于熔断维护态）的 ACTIVE 语义字段映射。"""
     conn = get_meta_conn()
     try:
         pool_rows = [
@@ -3521,7 +3521,7 @@ def get_broken_pool_map() -> dict[str, dict[str, Any]]:
 
 
 def list_active_healthy_pools() -> list[dict[str, Any]]:
-    """返回所有活跃且未熔断的字段池（含 FORMULA）及业务域名称，供输入框快捷联想。"""
+    """返回所有活跃且未熔断的语义字段（含 FORMULA）及业务域名称，供输入框快捷联想。"""
     conn = get_meta_conn()
     try:
         pool_rows = [
@@ -3683,7 +3683,7 @@ def _build_snapshot_objects(
     relations: list[dict[str, Any]],
     rls_columns_by_policy: dict[str, str],
 ) -> list[dict[str, Any]]:
-    """构建对象元信息：主键/关联键/时间水位列/RLS 列与字段池映射。"""
+    """构建对象元信息：主键/关联键/时间水位列/RLS 列与语义字段映射。"""
     pool_by_id = {str(row["pool_id"]): dict(row) for row in pool_rows}
     mappings_by_obj: dict[str, list[dict[str, Any]]] = {}
     for row in mapping_rows:
@@ -3848,7 +3848,7 @@ def _build_rag_snapshot_config(
 
 
 def get_full_snapshot() -> dict[str, Any]:
-    """返回全量元数据快照：字段池、关系图、对象元信息、实体与 RAG 活跃别名配置。"""
+    """返回全量元数据快照：语义字段、关系图、对象元信息、实体与 RAG 活跃别名配置。"""
     conn = get_meta_conn()
     try:
         domain_rows = conn.execute(

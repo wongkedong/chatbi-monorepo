@@ -119,6 +119,7 @@ class ParseDslResponse(BaseModel):
     triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
     matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
     filtered_noise_count: int = 0
+    recall_trace: dict[str, Any] = Field(default_factory=dict)
 
 
 class PromptPreviewRequest(BaseModel):
@@ -234,6 +235,7 @@ class RagDebugRecallResponse(BaseModel):
     triggered_rules: list[dict[str, Any]] = Field(default_factory=list)
     matched_field_groups: list[dict[str, Any]] = Field(default_factory=list)
     filtered_noise_count: int = 0
+    recall_trace: dict[str, Any] = Field(default_factory=dict)
     params: dict[str, Any] = Field(default_factory=dict)
     total_ms: float = 0.0
 
@@ -244,7 +246,7 @@ class RagDebugRecallResponse(BaseModel):
     dependencies=[Depends(verify_internal_token)],
 )
 async def reload_index(payload: ReloadRequest) -> ReloadResponse:
-    """刷新内存快照索引并同步实体索引；全量为空时主动向 cokecatalog 回拉字段池快照。"""
+    """刷新内存快照索引并同步实体索引；全量为空时主动向 cokecatalog 回拉语义字段快照。"""
     domains = payload.domains or []
     pools = payload.pools or []
     broken_pools = payload.broken_pools or []
@@ -384,7 +386,7 @@ def rag_debug_recall(payload: RagDebugRecallRequest) -> RagDebugRecallResponse:
     dependencies=[Depends(verify_internal_token)],
 )
 async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
-    """业务域识别 + 字段池加权召回 + 动态 Few-Shot + 受控 QueryDSL 语义解析。"""
+    """业务域识别 + 语义字段加权召回 + 动态 Few-Shot + 受控 QueryDSL 语义解析。"""
     question = payload.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="question 不能为空")
@@ -426,6 +428,7 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         triggered_rules=recall_context.get("triggered_rules") or [],
         matched_field_groups=recall_context.get("matched_field_groups") or [],
         filtered_noise_count=int(recall_context.get("filtered_noise_count") or 0),
+        recall_trace=recall_context.get("recall_trace") or {},
     )
     elapsed = time.perf_counter() - started
     llm_latency_ms = int(elapsed * 1000)
@@ -476,6 +479,7 @@ async def parse_dsl(payload: ParseDslRequest) -> ParseDslResponse:
         triggered_rules=list(result.triggered_rules),
         matched_field_groups=list(result.matched_field_groups),
         filtered_noise_count=int(result.filtered_noise_count),
+        recall_trace=dict(result.recall_trace or {}),
     )
 
 

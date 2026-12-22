@@ -1,4 +1,4 @@
-"""元数据管理 API 路由：字段池、数据对象、映射、关联边与 Phase 2A 配置 CRUD。"""
+"""元数据管理 API 路由：语义字段、数据对象、映射、关联边与 Phase 2A 配置 CRUD。"""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ async def _sync_ai_index() -> None:
     await meta_service.notify_ai_index_changed()
 
 
-# ----------------------------- 字段池 -----------------------------
+# ----------------------------- 语义字段 -----------------------------
 
 
 @router.get("/pools", response_model=list[FieldPoolOut])
@@ -112,7 +112,7 @@ async def update_pool(pool_id: str, payload: FieldPoolUpdate) -> dict:
 async def delete_pool(pool_id: str) -> DeleteResponse:
     _call(meta_service.delete_pool, pool_id)
     await _sync_ai_index()
-    return DeleteResponse(success=True, message=f"字段池 {pool_id} 已删除")
+    return DeleteResponse(success=True, message=f"语义字段 {pool_id} 已删除")
 
 
 # ----------------------------- 数据对象 -----------------------------

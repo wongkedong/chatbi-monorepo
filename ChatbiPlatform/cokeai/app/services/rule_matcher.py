@@ -315,8 +315,8 @@ def match_rules(
         for domain in matched_domains
         if str(domain.get("domain_id") or "").strip()
     }
-    # 以实际召回 Top 字段池所属业务域收敛规则域，避免跨库混合召回时
-    # 产品域默认口径误命中 ClickHouse / 其他业务域查询并引入跨库字段池。
+    # 以实际召回 Top 语义字段所属业务域收敛规则域，避免跨库混合召回时
+    # 产品域默认口径误命中 ClickHouse / 其他业务域查询并引入跨库语义字段。
     top_recalled_domains = {
         str(pool.get("domain_id") or "").strip()
         for pool in (recalled_pools or [])[:5]

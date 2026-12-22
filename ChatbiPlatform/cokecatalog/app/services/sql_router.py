@@ -1,8 +1,8 @@
 """确定性 SQL 选优路由器（PostgreSQL 元数据版）。
 
 路由规则（动态读取 chatbi_meta，不写死表名/字段）：
-1. 提取查询涉及的全部字段池 P，并对衍生公式池递归展开 formula_deps；
-2. 硬过滤：仅保留 status='ACTIVE' 的数据对象与活跃字段池；
+1. 提取查询涉及的全部语义字段 P，并对衍生公式池递归展开 formula_deps；
+2. 硬过滤：仅保留 status='ACTIVE' 的数据对象与活跃语义字段；
 3. 口径锁校验 + 单表最小覆盖直出（0-JOIN 优解，兼容公式依赖全在单表）；
 4. 多表模式：在活跃对象拓扑图上枚举可行覆盖子图，按综合代价
    ``TotalCost = 100 * join_hops + 30 * primary_deviation_count + sum(layer_weight)``
@@ -34,7 +34,7 @@ DEFAULT_DATASOURCE_ID = "ds_default_pg"
 
 
 class RoutingError(ValueError):
-    """路由失败（字段池缺失、拓扑不连通、公式依赖异常等）。"""
+    """路由失败（语义字段缺失、拓扑不连通、公式依赖异常等）。"""
 
 
 class CrossDatasourceJoinError(RoutingError):
@@ -70,7 +70,7 @@ class CrossDatasourceNotSupportedError(RoutingError):
 
 
 class DegradedMetricError(RoutingError):
-    """字段池或其依赖字段池已熔断维护，无任何健康映射可用。"""
+    """语义字段或其依赖语义字段已熔断维护，无任何健康映射可用。"""
 
     def __init__(
         self,
@@ -223,7 +223,7 @@ def _expand_required_pools(
     original_pools: list[str],
     pools: dict[str, dict[str, Any]],
 ) -> tuple[list[str], list[str]]:
-    """展开衍生公式依赖，返回 (全量涉及字段池, 需物理路由的基础字段池)。"""
+    """展开衍生公式依赖，返回 (全量涉及语义字段, 需物理路由的基础语义字段)。"""
     expanded: list[str] = []
     physical: list[str] = []
     visiting: set[str] = set()
@@ -237,9 +237,9 @@ def _expand_required_pools(
             return
         pool = pools.get(pool_id)
         if pool is None:
-            raise RoutingError(f"存在未定义字段池：{pool_id}")
+            raise RoutingError(f"存在未定义语义字段：{pool_id}")
         if pool.get("status") != "ACTIVE":
-            raise RoutingError(f"字段池未启用：{pool_id}")
+            raise RoutingError(f"语义字段未启用：{pool_id}")
         visiting.add(pool_id)
         if pool_id not in expanded:
             expanded.append(pool_id)
@@ -504,7 +504,7 @@ def _transitive_deps(
     pools: dict[str, dict[str, Any]],
     seen: set[str] | None = None,
 ) -> set[str]:
-    """收集字段池的传递依赖池集合（用于定位受影响公式池）。"""
+    """收集语义字段的传递依赖池集合（用于定位受影响公式池）。"""
     visited = set(seen or set())
     result: set[str] = set()
     stack = [pool_id]
@@ -558,7 +558,7 @@ def _build_degraded_pools_payload(
                 "pool_name": str(candidate.get("pool_name") or pool_id),
                 "synonyms": [str(item) for item in (candidate.get("synonyms") or [])],
                 "domain_id": str(candidate.get("domain_id") or ""),
-                "reason": f"依赖字段池 {pool_name} 已熔断维护",
+                "reason": f"依赖语义字段 {pool_name} 已熔断维护",
             }
         )
     return degraded
@@ -787,7 +787,7 @@ def _check_snapshot_smart_eligible(
     for pool_id in physical_pools:
         mapping = mapping_by_pool_obj.get((pool_id, snapshot_obj_id))
         if mapping is None or not str(mapping.get("field_name") or "").strip():
-            return False, f"字段池 {pool_id} 在快照对象 {snapshot_obj_id} 上缺少有效物理映射"
+            return False, f"语义字段 {pool_id} 在快照对象 {snapshot_obj_id} 上缺少有效物理映射"
 
     snapshot_obj = objects.get(snapshot_obj_id) or {}
     anchor_obj = objects.get(anchor_obj_id) if anchor_obj_id else None
@@ -921,7 +921,7 @@ def _route_by_entity_graph(
     physical_columns_cache: dict[tuple[str, str], set[str]] | None = None,
 ) -> RoutePlan | None:
     """双层下降路由器：实体图白名单校验 + 严格单库守卫 + 1:N 锚点确定性下降。"""
-    # 0) 若存在旧字段池未绑定 entity_id，平滑回退原有对象路由（100% 向后兼容）
+    # 0) 若存在旧语义字段未绑定 entity_id，平滑回退原有对象路由（100% 向后兼容）
     pool_entity: dict[str, str] = {}
     for pool_id in physical_pools:
         entity_id = str((pools.get(pool_id) or {}).get("entity_id") or "").strip()
@@ -1131,12 +1131,12 @@ def _route_by_entity_graph(
                     pool_id, broken_objs, expanded_pools, pools
                 )
                 raise DegradedMetricError(
-                    f"字段池 {pool_name}（{pool_id}）依赖的数据对象已熔断维护："
+                    f"语义字段 {pool_name}（{pool_id}）依赖的数据对象已熔断维护："
                     + "、".join(broken_objs),
                     degraded_pools=degraded,
                 )
             raise RoutingError(
-                f"字段池 {pool_id} 在实体【{entity_name(entity_id)}】下没有任何健康对象的可用映射"
+                f"语义字段 {pool_id} 在实体【{entity_name(entity_id)}】下没有任何健康对象的可用映射"
             )
         candidate_objs_by_pool[pool_id] = candidates
         ds_set = {
@@ -1293,7 +1293,7 @@ def _route_by_entity_graph(
             )
 
     # 3) Step 3：1:N 锚点确定性下降
-    # 3.1 字段池分配：优先主映射对象，其次按 ANCHOR/SNAPSHOT/WIDE_COPY 与层权重确定性选择
+    # 3.1 语义字段分配：优先主映射对象，其次按 ANCHOR/SNAPSHOT/WIDE_COPY 与层权重确定性选择
     pool_assignment: dict[str, dict[str, Any]] = {}
     selected_by_entity: dict[str, set[str]] = {entity_id: set() for entity_id in required_entities}
     primary_objects: list[str] = []
@@ -1352,7 +1352,7 @@ def _route_by_entity_graph(
                 chosen_obj = anchor_candidate_obj
         mapping_row = mapping_by_pool_obj.get((pool_id, chosen_obj))
         if mapping_row is None:
-            raise RoutingError(f"字段池 {pool_id} 在对象 {chosen_obj} 上缺少有效物理映射")
+            raise RoutingError(f"语义字段 {pool_id} 在对象 {chosen_obj} 上缺少有效物理映射")
         pool_assignment[pool_id] = {
             "obj_id": chosen_obj,
             "field_name": str(mapping_row.get("field_name") or ""),
@@ -1897,7 +1897,7 @@ def route_query(
     auth_user = _resolve_auth_user_safe(user_id)
     original_pools = dsl.collect_pool_ids()
     if not original_pools:
-        raise RoutingError("查询未涉及任何字段池")
+        raise RoutingError("查询未涉及任何语义字段")
 
     conn = get_meta_conn()
     try:
@@ -2002,11 +2002,11 @@ def route_query(
         if pool_id not in routing_pools:
             routing_pools.append(pool_id)
 
-    # 1. 字段池校验 + 公式依赖递归展开（含触发规则引用的字段池）
+    # 1. 语义字段校验 + 公式依赖递归展开（含触发规则引用的语义字段）
     expanded_pools, physical_pools = _expand_required_pools(routing_pools, pools)
     physical_columns_cache: dict[tuple[str, str], set[str]] = {}
 
-    # Phase 7B 双层下降路由：字段池均已归属业务实体时启用实体图校验 + 严格单库 + 1:N 锚点下降
+    # Phase 7B 双层下降路由：语义字段均已归属业务实体时启用实体图校验 + 严格单库 + 1:N 锚点下降
     entity_plan = _route_by_entity_graph(
         dsl,
         expanded_pools,
@@ -2044,7 +2044,7 @@ def route_query(
         active_mappings_by_pool[pool_id].append(mapping)
         if bool(mapping.get("is_primary")):
             if pool_id in original_primary_by_pool:
-                raise RoutingError(f"字段池 {pool_id} 存在多条主映射")
+                raise RoutingError(f"语义字段 {pool_id} 存在多条主映射")
             original_primary_by_pool[pool_id] = mapping["obj_id"]
         if mapping["obj_id"] in healthy_objects:
             mappings_by_pool[pool_id].append(mapping)
@@ -2070,17 +2070,17 @@ def route_query(
                     pool_id, broken_obj_ids, expanded_pools, pools
                 )
                 raise DegradedMetricError(
-                    f"字段池 {pool_name}（{pool_id}）依赖的数据对象已熔断维护："
+                    f"语义字段 {pool_name}（{pool_id}）依赖的数据对象已熔断维护："
                     + "、".join(broken_obj_ids),
                     degraded_pools=degraded,
                 )
-            raise RoutingError(f"字段池 {pool_id} 没有任何活跃对象的可用映射")
+            raise RoutingError(f"语义字段 {pool_id} 没有任何活跃对象的可用映射")
 
         primary_maps = [
             m for m in healthy_mappings if bool(m.get("is_primary"))
         ]
         if len(primary_maps) > 1:
-            raise RoutingError(f"字段池 {pool_id} 存在多条主映射")
+            raise RoutingError(f"语义字段 {pool_id} 存在多条主映射")
         if len(primary_maps) == 1:
             chosen = primary_maps[0]
         else:
@@ -2090,7 +2090,7 @@ def route_query(
                 if bool(m.get("is_primary")) and m["obj_id"] not in healthy_objects
             ]
             if not active_primary_broken:
-                raise RoutingError(f"字段池 {pool_id} 缺少主映射（is_primary=1）")
+                raise RoutingError(f"语义字段 {pool_id} 缺少主映射（is_primary=1）")
             chosen = sorted(
                 healthy_mappings, key=lambda m: int(m.get("mapping_id") or 0)
             )[0]
@@ -2109,7 +2109,7 @@ def route_query(
                     ),
                     "to_field": str(chosen.get("field_name") or ""),
                     "reason": (
-                        f"字段池 {pool_name} 主映射对象 {original_obj} 已熔断，"
+                        f"语义字段 {pool_name} 主映射对象 {original_obj} 已熔断，"
                         f"自动切换至健康备选对象 {chosen['obj_id']}"
                     ),
                 }
@@ -2196,7 +2196,7 @@ def route_query(
             joins=[],
             is_downgraded=True,
             downgrade_reason=(
-                f"智能 0-JOIN 命中：对象 {best_obj} 覆盖全部字段池且满足 HARD 主映射锁，"
+                f"智能 0-JOIN 命中：对象 {best_obj} 覆盖全部语义字段且满足 HARD 主映射锁，"
                 "自动降级为 0-JOIN 查询（已启用智能单表优化，免除主表冗余关联）"
             ),
             primary_objects=primary_objects,
@@ -2241,7 +2241,7 @@ def route_query(
         # 拓扑无法连通时优先给出跨数据源关联的精准拦截信息
         resolve_route_datasource(healthy_objects, primary_objects, datasources)
         raise RoutingError(
-            f"数据对象拓扑无法连通或无法覆盖全部字段池：目标对象 {primary_objects}"
+            f"数据对象拓扑无法连通或无法覆盖全部语义字段：目标对象 {primary_objects}"
         )
     selected_nodes, estimated_cost = selection
     force_non_smart = False

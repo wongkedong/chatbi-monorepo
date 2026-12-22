@@ -1,7 +1,7 @@
 """确定性 CTE 物理 SQL 编译器。
 
 核心职责：
-- 从 metadata.db 动态读取数据对象、字段池映射与 RLS 规则；
+- 从 metadata.db 动态读取数据对象、语义字段映射与 RLS 规则；
 - 将涉及的每个数据对象包装为 ``cte_<obj_id>``，并在 CTE 内部强制注入 RLS 谓词；
 - 计算公共水位线（LATEST 取所有含时间轴对象 latest_biz_date 的最小值）并下推时间条件；
 - 自动完成枚举翻译、安全转义、GROUP BY 推导、WHERE/HAVING 分离、防爆 LIMIT；
@@ -46,7 +46,7 @@ _AGG_TEMPLATES: dict[str, str] = {
 
 
 class CompileError(ValueError):
-    """SQL 编译失败（未知字段池、缺失 RLS 策略、非法用户等）。"""
+    """SQL 编译失败（未知语义字段、缺失 RLS 策略、非法用户等）。"""
 
 
 @dataclass
@@ -153,7 +153,7 @@ def _expand_required_pools(
     route_plan: RoutePlan,
     pools: dict[str, dict[str, Any]],
 ) -> tuple[list[str], list[str]]:
-    """展开字段池与衍生公式依赖，返回 (全量涉及字段池, 基础物理字段池)。"""
+    """展开语义字段与衍生公式依赖，返回 (全量涉及语义字段, 基础物理语义字段)。"""
     seed_pools = route_plan.required_pools or dsl.collect_pool_ids()
     ordered: list[str] = []
     base_pools: list[str] = []
@@ -171,9 +171,9 @@ def _expand_required_pools(
             raise CompileError(f"衍生公式存在循环依赖：{pool_id}")
         pool = pools.get(pool_id)
         if pool is None:
-            raise CompileError(f"字段池未定义：{pool_id}")
+            raise CompileError(f"语义字段未定义：{pool_id}")
         if pool.get("status") != "ACTIVE":
-            raise CompileError(f"字段池未启用：{pool_id}")
+            raise CompileError(f"语义字段未启用：{pool_id}")
         add(ordered, pool_id)
         path.add(pool_id)
         if _pool_kind(pool) == "FORMULA":
@@ -182,7 +182,7 @@ def _expand_required_pools(
                 raise CompileError(f"衍生公式池 {pool_id} 缺少 formula_deps/formula_expr 依赖")
             for dep in deps:
                 if dep not in pools:
-                    raise CompileError(f"衍生公式池 {pool_id} 依赖的字段池未定义：{dep}")
+                    raise CompileError(f"衍生公式池 {pool_id} 依赖的语义字段未定义：{dep}")
                 visit(dep)
         else:
             add(base_pools, pool_id)
@@ -200,7 +200,7 @@ def _collect_formula_base_pools(
     pools: dict[str, dict[str, Any]],
     seen: set[str] | None = None,
 ) -> list[str]:
-    """递归收集公式池最终依赖的基础字段池 ID。"""
+    """递归收集公式池最终依赖的基础语义字段 ID。"""
     seen = set(seen or set())
     if pool_id in seen:
         raise CompileError(f"衍生公式存在循环依赖：{pool_id}")
@@ -374,7 +374,7 @@ def _resolve_pool_field(
     route_plan: RoutePlan,
     mappings_by_pool: dict[str, list[dict]],
 ) -> tuple[str, str]:
-    """为字段池确定在当前路由计划中使用的物理对象与列名。"""
+    """为语义字段确定在当前路由计划中使用的物理对象与列名。"""
     route_objects = set(route_plan.objects)
     # 路由器故障转移后给出显式生效映射，优先采用以保证主/备切换一致
     effective = (getattr(route_plan, "effective_mappings", None) or {}).get(pool_id)
@@ -387,25 +387,25 @@ def _resolve_pool_field(
         m for m in mappings_by_pool.get(pool_id, []) if m["obj_id"] in route_objects
     ]
     if not mappings:
-        raise CompileError(f"字段池 {pool_id} 在当前路由对象中没有可用映射")
+        raise CompileError(f"语义字段 {pool_id} 在当前路由对象中没有可用映射")
 
     if len(route_plan.objects) == 1:
         target_obj = route_plan.objects[0]
         for mapping in mappings:
             if mapping["obj_id"] == target_obj:
                 return target_obj, mapping["field_name"]
-        raise CompileError(f"单表路由对象 {target_obj} 未覆盖字段池 {pool_id}")
+        raise CompileError(f"单表路由对象 {target_obj} 未覆盖语义字段 {pool_id}")
 
     primary = [m for m in mappings if bool(m.get("is_primary"))]
     if len(primary) == 1:
         return primary[0]["obj_id"], primary[0]["field_name"]
     if len(primary) > 1:
-        raise CompileError(f"字段池 {pool_id} 在路由对象中存在多条主映射")
+        raise CompileError(f"语义字段 {pool_id} 在路由对象中存在多条主映射")
     # 主映射对象未纳入本次路由时，允许由路由覆盖集合内的次级映射承载
     ordered = sorted(mappings, key=lambda m: int(m.get("mapping_id") or 0))
     if ordered:
         return ordered[0]["obj_id"], ordered[0]["field_name"]
-    raise CompileError(f"字段池 {pool_id} 在路由对象中缺少可用映射")
+    raise CompileError(f"语义字段 {pool_id} 在路由对象中缺少可用映射")
 
 
 # ---------------------------------------------------------------------------
@@ -562,9 +562,9 @@ def _build_time_context(
     time_pool_id = time_range.time_pool_id
     pool = pools.get(time_pool_id)
     if pool is None:
-        raise CompileError(f"时间字段池未定义：{time_pool_id}")
+        raise CompileError(f"时间语义字段未定义：{time_pool_id}")
     if pool.get("status") != "ACTIVE":
-        raise CompileError(f"时间字段池未启用：{time_pool_id}")
+        raise CompileError(f"时间语义字段未启用：{time_pool_id}")
 
     field_by_obj = {
         oid: mapping_lookup[(time_pool_id, oid)]
@@ -572,7 +572,7 @@ def _build_time_context(
         if (time_pool_id, oid) in mapping_lookup
     }
     if not field_by_obj:
-        raise CompileError(f"时间字段池 {time_pool_id} 在当前路由对象中没有映射")
+        raise CompileError(f"时间语义字段 {time_pool_id} 在当前路由对象中没有映射")
 
     range_type = time_range.type
     if range_type == "LATEST":
@@ -818,7 +818,7 @@ def _build_rls_scope(
 
 
 def _translate_enum_values(pool: dict[str, Any], values: list[Any]) -> list[Any]:
-    """按字段池 enum_values(JSONB) 将业务名翻译为物理码；未命中则原样保留。"""
+    """按语义字段 enum_values(JSONB) 将业务名翻译为物理码；未命中则原样保留。"""
     enum_raw = pool.get("enum_values")
     if not enum_raw:
         return list(values)
@@ -827,7 +827,7 @@ def _translate_enum_values(pool: dict[str, Any], values: list[Any]) -> list[Any]
     else:
         mapping = enum_raw
     if not isinstance(mapping, dict):
-        raise CompileError(f"字段池 {pool['pool_id']} 的枚举配置必须为 JSON 对象")
+        raise CompileError(f"语义字段 {pool['pool_id']} 的枚举配置必须为 JSON 对象")
     translated: list[Any] = []
     for value in values:
         if isinstance(value, str) and value in mapping:
@@ -866,7 +866,7 @@ def _resolve_filter_object_id(
     route_plan: RoutePlan | None,
     pool_source: dict[str, tuple[str, str]] | None,
 ) -> str:
-    """解析过滤字段池在当前路由计划中的物理目标对象 ID。"""
+    """解析过滤语义字段在当前路由计划中的物理目标对象 ID。"""
     if route_plan is not None:
         effective = (getattr(route_plan, "effective_mappings", None) or {}).get(pool_id)
         if isinstance(effective, dict) and effective.get("obj_id"):
@@ -924,7 +924,7 @@ def _translate_condition_values(
     route_plan: RoutePlan | None,
     pool_source: dict[str, tuple[str, str]] | None,
 ) -> list[Any]:
-    """过滤值翻译：绑定了 dict_id 的字段池按目标数据源/对象落译物理值。"""
+    """过滤值翻译：绑定了 dict_id 的语义字段按目标数据源/对象落译物理值。"""
     dict_id = str(pool.get("dict_id") or "").strip()
     normalized_op = str(op or "EQ").strip().upper()
     if dict_id and normalized_op in {"EQ", "NEQ", "IN", "NOT_IN"}:
@@ -1150,7 +1150,7 @@ def _expand_formula_expr(
     if pool is None:
         source = pool_fields.get(pool_id)
         if source is None:
-            raise CompileError(f"衍生公式依赖的字段池未路由：{pool_id}")
+            raise CompileError(f"衍生公式依赖的语义字段未路由：{pool_id}")
         return source[1]
     if pool_id in stack:
         raise CompileError(f"衍生公式存在循环依赖：{pool_id}")
@@ -1434,7 +1434,7 @@ def _render_filter_predicates(
     conditions = dsl.filters.conditions if dsl.filters is not None else []
     for filter_index, condition in enumerate(conditions):
         if condition.pool_id not in expr_map:
-            raise CompileError(f"过滤条件引用了未路由字段池：{condition.pool_id}")
+            raise CompileError(f"过滤条件引用了未路由语义字段：{condition.pool_id}")
         pool = pools.get(condition.pool_id) or {}
         original_values = list(condition.value)
         editable_filters.append(
@@ -1500,7 +1500,7 @@ def _render_def_expr(
 ) -> str:
     pool_id = definition["pool_id"]
     if pool_id not in expr_map:
-        raise CompileError(f"字段池未路由：{pool_id}")
+        raise CompileError(f"语义字段未路由：{pool_id}")
     col_expr = expr_map[pool_id]
     if pool_id in formula_pools:
         return col_expr
@@ -1589,7 +1589,7 @@ def _output_order_expr(
         return _quote_ident(dim_alias_by_pool[pool_id])
     if window_order_pool and pool_id == window_order_pool and "_rank_metric" in internal_aliases:
         return _quote_ident("_rank_metric")
-    raise CompileError(f"ORDER BY 引用了未输出字段池：{pool_id}")
+    raise CompileError(f"ORDER BY 引用了未输出语义字段：{pool_id}")
 
 
 _CARDINALITY_HUMAN_LABELS: dict[str, str] = {
@@ -1772,7 +1772,7 @@ def _compile_comparison_rank_sql(
     select_dim_alias_by_pool: dict[str, str] = {}
     for item in dsl.select:
         if item.pool_id not in pools:
-            raise CompileError(f"字段池未定义：{item.pool_id}")
+            raise CompileError(f"语义字段未定义：{item.pool_id}")
         alias = _select_alias(item, pools)
         if item.pool_id in select_alias_by_pool:
             pass
@@ -1818,7 +1818,7 @@ def _compile_comparison_rank_sql(
     comparison_entries: list[dict[str, Any]] = []
     for idx, comp in enumerate(dsl.comparisons):
         if comp.pool_id not in pools:
-            raise CompileError(f"对比字段池未定义：{comp.pool_id}")
+            raise CompileError(f"对比语义字段未定义：{comp.pool_id}")
         internal = f"_cmp_{idx}"
         measure_defs_for_curr.append(
             {
@@ -1834,7 +1834,7 @@ def _compile_comparison_rank_sql(
     rank_metric_added = False
     if window_rank is not None:
         if window_rank.order_by_pool_id not in pools:
-            raise CompileError(f"分组排名排序字段池未定义：{window_rank.order_by_pool_id}")
+            raise CompileError(f"分组排名排序语义字段未定义：{window_rank.order_by_pool_id}")
         measure_defs_for_curr.append(
             {
                 "alias": "_rank_metric",
@@ -2243,7 +2243,7 @@ def _compile_rolling_sql(
                 time_pool_id = pool_id
                 break
     if not time_pool_id:
-        raise CompileError("滚动窗口查询缺少时间轴字段池")
+        raise CompileError("滚动窗口查询缺少时间轴语义字段")
 
     time_fields: dict[str, str] = {}
     for obj_id in route_plan.objects:
@@ -2253,7 +2253,7 @@ def _compile_rolling_sql(
         if field_name:
             time_fields[obj_id] = field_name
     if not time_fields:
-        raise CompileError(f"时间字段池 {time_pool_id} 在当前路由对象中没有映射")
+        raise CompileError(f"时间语义字段 {time_pool_id} 在当前路由对象中没有映射")
 
     extended_start = display_start
     for spec in dsl.rolling:
@@ -2287,7 +2287,7 @@ def _compile_rolling_sql(
     time_pool_meta = pools.get(time_pool_id) or {}
     for item in dsl.select:
         if item.pool_id not in pools:
-            raise CompileError(f"字段池未定义：{item.pool_id}")
+            raise CompileError(f"语义字段未定义：{item.pool_id}")
         alias = _select_alias(item, pools)
         select_alias_by_pool.setdefault(item.pool_id, alias)
         is_formula = item.pool_id in formula_pools
@@ -2348,7 +2348,7 @@ def _compile_rolling_sql(
     rolling_meta: list[dict[str, Any]] = []
     for idx, spec in enumerate(dsl.rolling):
         if spec.pool_id not in pools:
-            raise CompileError(f"滚动指标字段池未定义：{spec.pool_id}")
+            raise CompileError(f"滚动指标语义字段未定义：{spec.pool_id}")
         source_alias: str | None = None
         if spec.pool_id in select_alias_by_pool:
             source_alias = select_alias_by_pool[spec.pool_id]
@@ -2484,7 +2484,7 @@ def _compile_rolling_sql(
         elif order_item.pool_id in select_dim_alias_by_pool:
             expr = _quote_ident(select_dim_alias_by_pool[order_item.pool_id])
         else:
-            raise CompileError(f"ORDER BY 引用了未输出字段池：{order_item.pool_id}")
+            raise CompileError(f"ORDER BY 引用了未输出语义字段：{order_item.pool_id}")
         order_parts.append(f"{expr} {str(order_item.direction).upper()}")
     if not order_parts:
         for definition in partition_dim_defs:
@@ -2806,7 +2806,7 @@ def compile_sql(
 
     cte_names = {obj_id: _cte_name(obj_id) for obj_id in route_plan.objects}
 
-    # 解析本次查询涉及字段池与衍生公式依赖
+    # 解析本次查询涉及语义字段与衍生公式依赖
     required_pools, base_required_pools = _expand_required_pools(dsl, route_plan, pools)
     formula_pools: dict[str, dict[str, Any]] = {
         pool_id: pools[pool_id]
@@ -2816,9 +2816,9 @@ def compile_sql(
     pool_source: dict[str, tuple[str, str]] = {}
     for pool_id in base_required_pools:
         if pool_id not in pools:
-            raise CompileError(f"字段池未定义：{pool_id}")
+            raise CompileError(f"语义字段未定义：{pool_id}")
         if pools[pool_id].get("status") != "ACTIVE":
-            raise CompileError(f"字段池未启用：{pool_id}")
+            raise CompileError(f"语义字段未启用：{pool_id}")
         obj_id, field_name = _resolve_pool_field(pool_id, route_plan, mappings_by_pool)
         pool_source[pool_id] = (obj_id, field_name)
 
@@ -2972,7 +2972,7 @@ def compile_sql(
 
     all_cte_parts = cte_parts + agg_cte_parts
 
-    # 构建外层字段表达式：基础字段池 + 衍生公式池展开
+    # 构建外层字段表达式：基础语义字段 + 衍生公式池展开
     pool_fields: dict[str, tuple[str, str]] = {}
     for pool_id in base_required_pools:
         obj_id, field_name = pool_source[pool_id]
@@ -2990,7 +2990,7 @@ def compile_sql(
         raise CompileError("查询缺少 select 字段")
     for item in dsl.select:
         if item.pool_id not in pool_fields:
-            raise CompileError(f"SELECT 引用了未路由字段池：{item.pool_id}")
+            raise CompileError(f"SELECT 引用了未路由语义字段：{item.pool_id}")
         pool_meta = pools.get(item.pool_id) or {}
         pool_name_alias = str(pool_meta.get("pool_name") or item.pool_id)
         if item.pool_id in formula_pools:
@@ -3026,7 +3026,7 @@ def compile_sql(
     conditions = dsl.filters.conditions if dsl.filters is not None else []
     for filter_index, condition in enumerate(conditions):
         if condition.pool_id not in pool_fields:
-            raise CompileError(f"过滤条件引用了未路由字段池：{condition.pool_id}")
+            raise CompileError(f"过滤条件引用了未路由语义字段：{condition.pool_id}")
         pool = pools[condition.pool_id]
         original_values = list(condition.value)
         editable_filters.append(
@@ -3103,7 +3103,7 @@ def compile_sql(
     order_sql_items: list[str] = []
     for order_item in dsl.order_by:
         if order_item.pool_id not in pool_fields:
-            raise CompileError(f"ORDER BY 引用了未路由字段池：{order_item.pool_id}")
+            raise CompileError(f"ORDER BY 引用了未路由语义字段：{order_item.pool_id}")
         if order_item.pool_id in formula_pools:
             expr = pool_fields[order_item.pool_id][1]
         else:

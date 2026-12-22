@@ -96,7 +96,7 @@ MASKED_SECRET = "******"
 
 
 class LineageNode(BaseModel):
-    """血缘图谱节点（物理表 / 数据对象 / 字段池 / 衍生公式池 / 订阅 / 收藏）。"""
+    """血缘图谱节点（物理表 / 数据对象 / 语义字段 / 衍生公式池 / 订阅 / 收藏）。"""
 
     node_id: str
     node_type: str

@@ -64,6 +64,89 @@ class LlmTelemetry(BaseModel):
     filtered_noise_count: int = 0
 
 
+class RecallTraceEntity(BaseModel):
+    """召回轨迹：命中业务实体及确定性理由。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    entity_id: str = ""
+    entity_name: str = ""
+    reason: str = ""
+
+
+class RecallTraceFieldGroup(BaseModel):
+    """召回轨迹：命中的主题字段分组。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    group_id: str = ""
+    group_name: str = ""
+    entity_name: str = ""
+    reason: str = ""
+
+
+class RecallTraceField(BaseModel):
+    """召回轨迹：单条召回语义字段及来源通道与确定性理由。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    pool_id: str = ""
+    field_name: str = ""
+    entity_name: str = ""
+    group_name: str = ""
+    field_role: str = "DIMENSION"
+    source_channel: str = "BM25_EXACT"
+    score: float = 0.0
+    reason: str = ""
+
+
+class RecallTraceValueGrounding(BaseModel):
+    """召回轨迹：字典/主数据值锚定明细。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    raw_text: str = ""
+    matched_value: str = ""
+    field_name: str = ""
+    source: str = "MASTER_VALUE"
+    reason: str = ""
+
+
+class RecallTraceBusinessRule(BaseModel):
+    """召回轨迹：触发的业务口径规则。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    rule_id: str = ""
+    rule_name: str = ""
+    rule_type: str = ""
+    reason: str = ""
+
+
+class RecallTraceFilteredNoise(BaseModel):
+    """召回轨迹：自动屏蔽的噪声列统计与前 10 条样例。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    count: int = 0
+    samples: list[str] = Field(default_factory=list)
+
+
+class RecallTracePayload(BaseModel):
+    """Phase 10C：确定性召回白盒轨迹（零 LLM 成本）。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    entities: list[RecallTraceEntity] = Field(default_factory=list)
+    field_groups: list[RecallTraceFieldGroup] = Field(default_factory=list)
+    fields: list[RecallTraceField] = Field(default_factory=list)
+    value_groundings: list[RecallTraceValueGrounding] = Field(default_factory=list)
+    business_rules: list[RecallTraceBusinessRule] = Field(default_factory=list)
+    filtered_noise: RecallTraceFilteredNoise = Field(
+        default_factory=RecallTraceFilteredNoise
+    )
+
+
 class DslStatus(str, Enum):
     READY = "READY"
     NEED_CLARIFICATION = "NEED_CLARIFICATION"
@@ -341,7 +424,7 @@ class QueryDSL(_DslModel):
         return self
 
     def collect_pool_ids(self) -> list[str]:
-        """按出现顺序去重收集本次查询涉及的全部字段池。"""
+        """按出现顺序去重收集本次查询涉及的全部语义字段。"""
         pool_ids: list[str] = []
 
         def _add(pool_id: str) -> None:
@@ -375,9 +458,9 @@ _POOL_ID_PROPERTY_NAMES = {"pool_id", "time_pool_id"}
 
 
 def build_dynamic_dsl_schema(recalled_pool_ids: list[str]) -> dict[str, Any]:
-    """生成动态 JSON Schema：将所有 pool_id/time_pool_id 的取值范围限定为召回字段池。
+    """生成动态 JSON Schema：将所有 pool_id/time_pool_id 的取值范围限定为召回语义字段。
 
-    通过受控 Schema 解码，可在模型生成阶段物理杜绝编造不存在的字段池。
+    通过受控 Schema 解码，可在模型生成阶段物理杜绝编造不存在的语义字段。
     """
     allowed_ids = list(dict.fromkeys(str(pid) for pid in recalled_pool_ids))
     schema = copy.deepcopy(QueryDSL.model_json_schema())

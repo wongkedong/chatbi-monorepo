@@ -1,7 +1,7 @@
-"""ChatBI AI Service 独立 FastAPI 入口（字段池召回、DSL 解析、流式 NLG）。
+"""ChatBI AI Service 独立 FastAPI 入口（语义字段召回、DSL 解析、流式 NLG）。
 
 严格边界：本服务不引入任何数据库驱动，也不持有数据库连接串；
-字段池快照只通过 cokecatalog 内部 HTTP 接口同步。
+语义字段快照只通过 cokecatalog 内部 HTTP 接口同步。
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ChatBI AI Service",
-    description="字段池内存召回、受控 QueryDSL 语义解析与流式 NLG 解读（零数据库直连）",
+    description="语义字段内存召回、受控 QueryDSL 语义解析与流式 NLG 解读（零数据库直连）",
     version="1.5.0",
     lifespan=lifespan,
 )

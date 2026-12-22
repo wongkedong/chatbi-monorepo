@@ -1,6 +1,6 @@
 """Phase 7A 主数据值索引与企业别名服务。
 
-- ``meta_master_value_source``：实体 + 物理对象 + 值列 + 可绑定角色字段池；
+- ``meta_master_value_source``：实体 + 物理对象 + 值列 + 可绑定角色语义字段；
 - ``meta_master_alias``：企业简称/别名 -> 规范值（支持批量导入与幂等 upsert）；
 - ``sync_master_source_to_es``：通过 ``ds_manager`` 只读拉取去重值，合并别名后写入
   ES 实体值索引（``chatbi_master_value_<entity_id>``），并回写 ``last_synced_at``。

@@ -1,8 +1,8 @@
-"""字段池/业务域/动态 Few-Shot 召回服务（纯内存快照，零数据库直连）。
+"""语义字段/业务域/动态 Few-Shot 召回服务（纯内存快照，零数据库直连）。
 
 - 快照由 ``cokecatalog`` 通过内部 HTTP 接口全量同步后调用 ``reload_snapshot``
   线程安全刷新；
-- 业务域加权召回：先匹配命中的 Top 1~2 业务域，再对域内字段池施加 1.5x 权重；
+- 业务域加权召回：先匹配命中的 Top 1~2 业务域，再对域内语义字段施加 1.5x 权重；
 - 动态 Few-Shot 检索：优先从命中业务域的样例中按问句相似度取 Top 3。
 """
 
@@ -23,6 +23,7 @@ from elasticsearch import Elasticsearch, NotFoundError
 from rank_bm25 import BM25Okapi
 
 from app.config import get_settings
+from app.models.dsl import RecallTracePayload
 from app.services import (
     embedding_service,
     graph_completion,
@@ -44,7 +45,7 @@ HYBRID_FETCH_MIN_SIZE = 60
 
 
 class RecallError(RuntimeError):
-    """字段池召回异常。"""
+    """语义字段召回异常。"""
 
 
 # 内存索引状态（由 reload/reload_snapshot 原子替换）
@@ -146,7 +147,7 @@ def is_noise_pool(pool: dict[str, Any] | None) -> bool:
 
 
 def normalize_pool(raw: dict[str, Any]) -> dict[str, Any]:
-    """将快照中的字段池记录规范化为召回索引统一结构。"""
+    """将快照中的语义字段记录规范化为召回索引统一结构。"""
     pool = raw or {}
     raw_synonyms = pool.get("synonyms")
     if raw_synonyms is None and "synonyms_json" in pool:
@@ -235,7 +236,7 @@ def _normalize_field_groups(
 
 
 def normalize_broken_pool(raw: dict[str, Any]) -> dict[str, Any]:
-    """将熔断字段池条目规范化为统一的降级展示结构。"""
+    """将熔断语义字段条目规范化为统一的降级展示结构。"""
     pool = raw or {}
     return {
         "pool_id": str(pool.get("pool_id") or "").strip(),
@@ -245,7 +246,7 @@ def normalize_broken_pool(raw: dict[str, Any]) -> dict[str, Any]:
         "synonyms": _parse_list(pool.get("synonyms")),
         "domain_id": str(pool.get("domain_id") or "").strip(),
         "pool_kind": str(pool.get("pool_kind") or "BASE").upper(),
-        "reason": str(pool.get("reason") or "字段池已熔断维护"),
+        "reason": str(pool.get("reason") or "语义字段已熔断维护"),
     }
 
 
@@ -478,7 +479,7 @@ def reload_snapshot(
     field_groups: list[dict[str, Any]] | None = None,
     business_rules: list[dict[str, Any]] | None = None,
 ) -> int:
-    """线程安全热刷新全量快照（业务域/字段池/熔断池/实体/对象关系图/RAG 配置/值级锚定/字段分组/业务规则），返回健康字段池数量。"""
+    """线程安全热刷新全量快照（业务域/语义字段/熔断池/实体/对象关系图/RAG 配置/值级锚定/字段分组/业务规则），返回健康语义字段数量。"""
     (
         normalized_pools,
         normalized_domains,
@@ -570,30 +571,30 @@ def reload(
     pools: list[dict[str, Any]] | None,
     broken_pools: list[dict[str, Any]] | None = None,
 ) -> int:
-    """兼容旧接口：刷新字段池快照（可选携带 broken_pools，清空其余快照分量）。"""
+    """兼容旧接口：刷新语义字段快照（可选携带 broken_pools，清空其余快照分量）。"""
     return reload_snapshot(pools=pools, broken_pools=broken_pools)
 
 
 def indexed_count() -> int:
-    """当前内存索引中的健康字段池数量。"""
+    """当前内存索引中的健康语义字段数量。"""
     with _LOCK:
         return len(_POOLS)
 
 
 def get_broken_pools() -> list[dict[str, Any]]:
-    """返回当前缓存的熔断字段池快照深拷贝。"""
+    """返回当前缓存的熔断语义字段快照深拷贝。"""
     with _LOCK:
         return [copy.deepcopy(pool) for pool in _BROKEN_POOLS]
 
 
 def broken_count() -> int:
-    """当前内存中的熔断字段池数量。"""
+    """当前内存中的熔断语义字段数量。"""
     with _LOCK:
         return len(_BROKEN_POOLS)
 
 
 def match_broken_pools(question: str) -> list[dict[str, Any]]:
-    """检测问句是否明确命中已熔断字段池名称或同义词。
+    """检测问句是否明确命中已熔断语义字段名称或同义词。
 
     返回按命中位置排序的熔断池记录，附加 ``matched_term`` 字段；未命中返回空列表。
     """
@@ -639,7 +640,7 @@ def get_pools() -> list[dict[str, Any]]:
 
 
 def get_catalog() -> dict[str, dict[str, Any]]:
-    """返回 pool_id -> 字段池记录的字典拷贝。"""
+    """返回 pool_id -> 语义字段记录的字典拷贝。"""
     with _LOCK:
         return {pool["pool_id"]: copy.deepcopy(pool) for pool in _POOLS}
 
@@ -762,7 +763,7 @@ def match_domains(question: str, top_n: int = DOMAIN_MATCH_TOP_N) -> list[dict[s
 
 
 def _find_exact_match(pool: dict[str, Any], question: str) -> tuple[int, str] | None:
-    """检查问句是否包含字段池名称或任意同义词子串，返回 (出现位置, 命中词)。"""
+    """检查问句是否包含语义字段名称或任意同义词子串，返回 (出现位置, 命中词)。"""
     terms: list[str] = []
     pool_name = str(pool.get("pool_name") or "").strip()
     if pool_name:
@@ -792,7 +793,7 @@ def match_field_groups(
     *,
     entity_ids: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
-    """字段分组（Aspect）主题召回：问句命中 group_name 或 trigger_keywords 时返回分组及成员字段池。"""
+    """字段分组（Aspect）主题召回：问句命中 group_name 或 trigger_keywords 时返回分组及成员语义字段。"""
     q = str(question or "").strip()
     if not q:
         return []
@@ -1175,6 +1176,514 @@ def render_grouped_field_view(
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Phase 10C：确定性召回白盒轨迹（零额外 LLM 调用）
+# ---------------------------------------------------------------------------
+
+
+def _trace_metadata_snapshot() -> dict[str, Any]:
+    """读取实体/分组/业务域/噪声列元数据快照（浅拷贝隔离）。"""
+    with _LOCK:
+        entities = copy.deepcopy(_ENTITIES)
+        groups = copy.deepcopy(_FIELD_GROUPS)
+        domains = copy.deepcopy(_DOMAINS)
+        noise_pools = copy.deepcopy(_NOISE_POOLS)
+        catalog = {
+            str(pool.get("pool_id") or ""): copy.deepcopy(pool)
+            for pool in _POOLS
+            if pool.get("pool_id")
+        }
+    entity_names: dict[str, str] = {}
+    for entity in entities:
+        entity_id = str(entity.get("entity_id") or "").strip()
+        name = str(
+            entity.get("entity_name") or entity.get("display_name") or ""
+        ).strip()
+        if entity_id and name:
+            entity_names[entity_id] = name
+    domain_entity_names = {
+        str(domain.get("domain_id") or "").strip(): str(
+            domain.get("entity_name") or ""
+        ).strip()
+        for domain in domains
+        if str(domain.get("domain_id") or "").strip()
+    }
+    domain_names = {
+        str(domain.get("domain_id") or "").strip(): str(
+            domain.get("domain_name") or ""
+        ).strip()
+        for domain in domains
+        if str(domain.get("domain_id") or "").strip()
+    }
+    group_by_id = {
+        str(group.get("group_id") or ""): group
+        for group in groups
+        if str(group.get("group_id") or "")
+    }
+    return {
+        "entity_names": entity_names,
+        "domain_entity_names": domain_entity_names,
+        "domain_names": domain_names,
+        "group_by_id": group_by_id,
+        "noise_pools": noise_pools,
+        "catalog": catalog,
+    }
+
+
+def _trace_field_role(pool: dict[str, Any]) -> str:
+    """按字段元数据确定性归类语义角色：TIME / FORMULA / METRIC / DIMENSION。"""
+    if _parse_bool(pool.get("is_time_axis"), False):
+        return "TIME"
+    if str(pool.get("pool_kind") or "BASE").upper() == "FORMULA" or pool.get(
+        "formula_expr"
+    ):
+        return "FORMULA"
+    data_type = str(pool.get("data_type") or "STRING").upper()
+    if data_type in {
+        "NUMBER",
+        "NUMERIC",
+        "DECIMAL",
+        "FLOAT",
+        "DOUBLE",
+        "INTEGER",
+        "INT",
+        "BIGINT",
+    }:
+        return "METRIC"
+    additivity = str(pool.get("additivity") or "ADDITIVE").upper()
+    if additivity in {"NON_ADDITIVE", "SEMI_ADDITIVE_LAST", "SEMI_ADDITIVE_AVG"}:
+        return "METRIC"
+    return "DIMENSION"
+
+
+def _trace_filtered_noise(noise_pools: list[dict[str, Any]]) -> dict[str, Any]:
+    samples: list[str] = []
+    for pool in noise_pools[:10]:
+        is_join_only = _parse_bool(pool.get("is_join_only"), False)
+        ai_visible = _parse_bool(pool.get("ai_visible"), True)
+        if is_join_only:
+            tag = "JOIN_ONLY"
+        elif not ai_visible:
+            tag = "AI 不可见"
+        else:
+            tag = "已屏蔽"
+        pool_id = str(pool.get("pool_id") or "").strip()
+        pool_name = str(pool.get("pool_name") or "").strip()
+        prefix = pool_name or pool_id
+        if prefix and pool_id and prefix != pool_id:
+            samples.append(f"{prefix}.{pool_id} ({tag})")
+        else:
+            samples.append(f"{pool_id or prefix} ({tag})")
+    return {"count": len(noise_pools), "samples": samples}
+
+
+def _trace_rule_reason(
+    rule: dict[str, Any],
+    *,
+    entity_names: dict[str, str],
+    domain_names: dict[str, str],
+) -> str:
+    rule_name = str(rule.get("rule_name") or rule.get("rule_id") or "").strip()
+    rule_type = str(rule.get("rule_type") or "").upper()
+    trigger_reason = str(rule.get("trigger_reason") or "").strip()
+    matched_term = str(rule.get("matched_term") or "").strip()
+    entity_id = str(rule.get("entity_id") or "").strip()
+    domain_id = str(rule.get("domain_id") or "").strip()
+    entity_name = entity_names.get(entity_id) or entity_id
+    domain_name = domain_names.get(domain_id) or domain_id
+    if trigger_reason == "entity_without_explicit_time":
+        return f"命中实体「{entity_name}」默认防坑口径（问句未指定日期）"
+    if trigger_reason == "domain_without_explicit_time":
+        return f"命中业务域「{domain_name}」默认防坑口径（问句未指定日期）"
+    if trigger_reason == "trigger_keyword":
+        return f"问句命中触发词「{matched_term}」"
+    if trigger_reason == "domain":
+        return f"问句命中业务域「{matched_term or domain_name}」口径"
+    if trigger_reason == "entity":
+        return f"问句命中实体「{matched_term or entity_name}」口径"
+    type_label = "默认防坑口径" if rule_type == "DEFAULT_SCOPE" else "业务口径规则"
+    return f"触发「{rule_name}」{type_label}"
+
+
+def _trace_master_reason(raw_text: str, matched_value: str) -> str:
+    if raw_text and matched_value and raw_text != matched_value:
+        return "命中主数据简称别名"
+    return "命中主数据规范值锚定"
+
+
+def build_recall_trace(
+    question: str,
+    pools: list[dict[str, Any]] | None,
+    *,
+    domains: list[dict[str, Any]] | None = None,
+    matched_field_groups: list[dict[str, Any]] | None = None,
+    triggered_rules: list[dict[str, Any]] | None = None,
+    grounding: Any = None,
+) -> dict[str, Any]:
+    """基于实际命中的检索通道确定性生成 recall_trace（零 LLM 成本）。"""
+    q = str(question or "").strip()
+    meta = _trace_metadata_snapshot()
+    entity_names: dict[str, str] = meta["entity_names"]
+    domain_entity_names: dict[str, str] = meta["domain_entity_names"]
+    domain_names: dict[str, str] = meta["domain_names"]
+    group_by_id: dict[str, dict[str, Any]] = meta["group_by_id"]
+    catalog: dict[str, dict[str, Any]] = meta["catalog"]
+
+    domain_entity_names.update(
+        {
+            str(domain.get("domain_id") or "").strip(): str(
+                domain.get("entity_name") or ""
+            ).strip()
+            for domain in (domains or [])
+            if isinstance(domain, dict)
+            and str(domain.get("domain_id") or "").strip()
+            and str(domain.get("entity_name") or "").strip()
+        }
+    )
+
+    safe_pools = [
+        copy.deepcopy(pool)
+        for pool in (pools or [])
+        if isinstance(pool, dict) and not is_noise_pool(pool)
+    ]
+    recalled_ids = {
+        str(pool.get("pool_id") or "").strip()
+        for pool in safe_pools
+        if str(pool.get("pool_id") or "").strip()
+    }
+
+    matched_group_by_id: dict[str, dict[str, Any]] = {}
+    for group in matched_field_groups or []:
+        if not isinstance(group, dict):
+            continue
+        gid = str(group.get("group_id") or "").strip()
+        if gid:
+            matched_group_by_id[gid] = group
+
+    def _pool_name(pool_id: str, fallback_pool: dict[str, Any] | None = None) -> str:
+        source = fallback_pool or {}
+        name = str(source.get("pool_name") or "").strip()
+        if name:
+            return name
+        catalog_pool = catalog.get(pool_id) or {}
+        return str(catalog_pool.get("pool_name") or pool_id).strip() or pool_id
+
+    # 1) 值级锚定命中（字典 + 主数据）
+    dict_by_pool: dict[str, Any] = {}
+    master_by_pool: dict[str, Any] = {}
+    value_groundings: list[dict[str, Any]] = []
+    seen_value_keys: set[tuple[str, str, str]] = set()
+    if grounding is not None:
+        raw_dict_matches = getattr(grounding, "dict_matches", None)
+        if raw_dict_matches is None and isinstance(grounding, dict):
+            raw_dict_matches = grounding.get("dict_matches")
+        for match in raw_dict_matches or []:
+            pool_id = str(getattr(match, "pool_id", "") or (match.get("pool_id") if isinstance(match, dict) else "") or "").strip()
+            if not pool_id:
+                continue
+            dict_by_pool.setdefault(pool_id, match)
+            if recalled_ids and pool_id not in recalled_ids:
+                continue
+            raw_text = str(getattr(match, "matched_text", "") or (match.get("matched_text") if isinstance(match, dict) else "") or "").strip()
+            matched_value = str(
+                getattr(match, "display_label", "")
+                or getattr(match, "logical_code", "")
+                or (match.get("display_label") if isinstance(match, dict) else "")
+                or (match.get("logical_code") if isinstance(match, dict) else "")
+                or ""
+            ).strip()
+            key = (pool_id, raw_text, matched_value)
+            if key in seen_value_keys:
+                continue
+            seen_value_keys.add(key)
+            value_groundings.append(
+                {
+                    "raw_text": raw_text,
+                    "matched_value": matched_value,
+                    "field_name": _pool_name(pool_id),
+                    "source": "DICT_VALUE",
+                    "reason": "命中标准字典值锚定",
+                }
+            )
+        raw_master_matches = getattr(grounding, "master_matches", None)
+        if raw_master_matches is None and isinstance(grounding, dict):
+            raw_master_matches = grounding.get("master_matches")
+        for match in raw_master_matches or []:
+            pool_id = str(
+                getattr(match, "resolved_pool_id", "")
+                or (match.get("resolved_pool_id") if isinstance(match, dict) else "")
+                or ""
+            ).strip()
+            if not pool_id:
+                continue
+            master_by_pool.setdefault(pool_id, match)
+            if recalled_ids and pool_id not in recalled_ids:
+                continue
+            raw_text = str(getattr(match, "matched_text", "") or (match.get("matched_text") if isinstance(match, dict) else "") or "").strip()
+            matched_value = str(getattr(match, "canonical_value", "") or (match.get("canonical_value") if isinstance(match, dict) else "") or "").strip()
+            key = (pool_id, raw_text, matched_value)
+            if key in seen_value_keys:
+                continue
+            seen_value_keys.add(key)
+            value_groundings.append(
+                {
+                    "raw_text": raw_text,
+                    "matched_value": matched_value,
+                    "field_name": _pool_name(pool_id),
+                    "source": "MASTER_VALUE",
+                    "reason": _trace_master_reason(raw_text, matched_value),
+                }
+            )
+
+    # 2) 规则引用字段映射（业务规则通道）
+    rule_pool_map: dict[str, dict[str, Any]] = {}
+    safe_rules = [rule for rule in (triggered_rules or []) if isinstance(rule, dict)]
+    for rule in safe_rules:
+        for pool_id in _rule_referenced_pool_ids([rule]):
+            rule_pool_map.setdefault(str(pool_id), rule)
+
+    def _entity_info(
+        pool: dict[str, Any], group_id: str
+    ) -> tuple[str, str, str]:
+        group = group_by_id.get(group_id) or matched_group_by_id.get(group_id) or {}
+        entity_id = str(pool.get("entity_id") or "").strip() or str(
+            group.get("entity_id") or ""
+        ).strip()
+        domain_id = str(pool.get("domain_id") or "").strip()
+        entity_name = (
+            entity_names.get(entity_id)
+            or domain_entity_names.get(domain_id)
+            or entity_id
+            or str(group.get("entity_name") or "").strip()
+        )
+        group_name = str(group.get("group_name") or "").strip()
+        return entity_id, entity_name, group_name
+
+    # 3) 实体与召回字段轨迹
+    entities: list[dict[str, Any]] = []
+    seen_entities: set[str] = set()
+
+    def _add_entity(entity_id: str, entity_name: str) -> None:
+        key = entity_id or entity_name
+        if not key or key in seen_entities:
+            return
+        seen_entities.add(key)
+        entities.append(
+            {
+                "entity_id": entity_id or key,
+                "entity_name": entity_name or key,
+                "reason": "命中语义字段所属主体",
+            }
+        )
+
+    fields: list[dict[str, Any]] = []
+    for index, pool in enumerate(safe_pools):
+        pool_id = str(pool.get("pool_id") or "").strip()
+        if not pool_id:
+            continue
+        pool_name = _pool_name(pool_id, pool)
+        group_id = str(pool.get("group_id") or "").strip()
+        if not group_id:
+            for matched_gid, matched_group in matched_group_by_id.items():
+                if pool_id in (matched_group.get("pool_ids") or []):
+                    group_id = matched_gid
+                    break
+        entity_id, entity_name, group_name = _entity_info(pool, group_id)
+        _add_entity(entity_id, entity_name)
+        field_role = _trace_field_role(pool)
+        score = _safe_float(
+            pool.get("score")
+            if pool.get("score") is not None
+            else pool.get("rrf_score"),
+            0.0,
+        )
+        matched_by = str(pool.get("matched_by") or "").lower()
+        matched_by_parts = {
+            part.strip() for part in matched_by.split(",") if part.strip()
+        }
+        channels = pool.get("channels") if isinstance(pool.get("channels"), dict) else {}
+        has_bm25 = (
+            "bm25" in channels
+            or "bm25" in matched_by_parts
+            or "exact" in matched_by_parts
+            or pool.get("bm25_score") is not None
+        )
+        has_vector = (
+            "vector" in channels
+            or "vector" in matched_by_parts
+            or pool.get("vector_score") is not None
+            or pool.get("rerank_score") is not None
+        )
+        exact_hit = _find_exact_match(pool, q) if q else None
+        matched_group = matched_group_by_id.get(group_id)
+        in_matched_group = bool(
+            matched_group
+            and pool_id in (matched_group.get("pool_ids") or [])
+            and exact_hit is None
+        )
+
+        if pool_id in dict_by_pool or pool_id in master_by_pool or pool.get("grounded"):
+            match = dict_by_pool.get(pool_id) or master_by_pool.get(pool_id)
+            if pool_id in master_by_pool and pool_id not in dict_by_pool:
+                source_label = "主数据值"
+            else:
+                source_label = "标准字典值"
+            match_text = ""
+            if match is not None:
+                match_text = str(
+                    getattr(match, "matched_text", "")
+                    or (match.get("matched_text") if isinstance(match, dict) else "")
+                    or ""
+                ).strip()
+            raw_text = match_text or str(pool.get("matched_term") or "").strip()
+            source_channel = "VALUE_GROUNDING"
+            reason = (
+                f"问句值「{raw_text}」命中{source_label}，"
+                f"自动锁定过滤字段「{pool_name}」"
+            )
+            if not raw_text:
+                reason = f"命中{source_label}锚定，自动锁定过滤字段「{pool_name}」"
+        elif matched_by == "business_rule" or pool_id in rule_pool_map:
+            rule = rule_pool_map.get(pool_id) or (safe_rules[0] if safe_rules else {})
+            rule_name = str(rule.get("rule_name") or rule.get("rule_id") or "").strip()
+            source_channel = "BUSINESS_RULE"
+            reason = f"触发「{rule_name}」业务口径规则，自动引入「{pool_name}」"
+        elif matched_by == "field_group" or in_matched_group:
+            source_channel = "GROUP_EXPANSION"
+            reason = (
+                f"问句命中「{entity_name} · {group_name}」主题分组，打包带出核心字段"
+                if entity_name
+                else f"问句命中「{group_name or group_id}」主题分组，打包带出核心字段"
+            )
+        elif _parse_bool(pool.get("graph_completed"), False):
+            source_channel = "GRAPH_COMPLETION"
+            reason = f"为打通实体关联拓扑，自动补齐主键/关联字段「{pool_name}」"
+        elif exact_hit is not None or "exact" in matched_by_parts:
+            term = (
+                exact_hit[1]
+                if exact_hit is not None
+                else str(pool.get("matched_term") or pool_name).strip() or pool_name
+            )
+            if pool.get("bm25_score") is not None:
+                bm25_score = _safe_float(pool.get("bm25_score"), score)
+            elif isinstance(channels.get("bm25"), dict):
+                bm25_score = _safe_float(channels["bm25"].get("score"), score)
+            else:
+                bm25_score = _safe_float(pool.get("base_score"), score)
+            source_channel = "BM25_EXACT"
+            reason = f"问句直接命中字段名/同义词「{term}」（BM25 得分 {bm25_score:.2f}）"
+        elif has_vector:
+            rerank_score = _safe_float(
+                pool.get("rerank_score")
+                if pool.get("rerank_score") is not None
+                else score,
+                score,
+            )
+            source_channel = "VECTOR_RERANK"
+            reason = (
+                f"语义向量检索与重排召回（综合得分 {rerank_score:.2f}，Top {index + 1}）"
+            )
+        elif has_bm25:
+            term = str(pool.get("matched_term") or pool_name).strip() or pool_name
+            bm25_score = _safe_float(
+                pool.get("bm25_score")
+                if pool.get("bm25_score") is not None
+                else score,
+                score,
+            )
+            source_channel = "BM25_EXACT"
+            reason = f"问句直接命中字段名/同义词「{term}」（BM25 得分 {bm25_score:.2f}）"
+        else:
+            if pool.get("rerank_score") is not None or pool.get("rrf_score") is not None:
+                rerank_score = _safe_float(pool.get("rerank_score"), score)
+                source_channel = "VECTOR_RERANK"
+                reason = (
+                    f"语义向量检索与重排召回（综合得分 {rerank_score:.2f}，Top {index + 1}）"
+                )
+            else:
+                source_channel = "BM25_EXACT"
+                term = str(pool.get("matched_term") or pool_name).strip() or pool_name
+                reason = f"问句直接命中字段名/同义词「{term}」（BM25 得分 {score:.2f}）"
+
+        fields.append(
+            {
+                "pool_id": pool_id,
+                "field_name": pool_name,
+                "entity_name": entity_name,
+                "group_name": group_name,
+                "field_role": field_role,
+                "source_channel": source_channel,
+                "score": round(float(score), 4),
+                "reason": reason,
+            }
+        )
+
+    # 4) 命中分组（含分组主体补充）
+    field_groups: list[dict[str, Any]] = []
+    seen_groups: set[str] = set()
+    for group in matched_field_groups or []:
+        if not isinstance(group, dict):
+            continue
+        group_id = str(group.get("group_id") or "").strip()
+        if not group_id or group_id in seen_groups:
+            continue
+        seen_groups.add(group_id)
+        meta_group = group_by_id.get(group_id) or {}
+        entity_id = str(
+            group.get("entity_id") or meta_group.get("entity_id") or ""
+        ).strip()
+        entity_name = (
+            entity_names.get(entity_id)
+            or domain_entity_names.get(entity_id)
+            or str(group.get("entity_name") or "").strip()
+            or entity_id
+        )
+        if entity_id or entity_name:
+            _add_entity(entity_id, entity_name)
+        group_name = str(
+            group.get("group_name") or meta_group.get("group_name") or group_id
+        ).strip()
+        matched_term = str(group.get("matched_term") or group_name).strip() or group_name
+        field_groups.append(
+            {
+                "group_id": group_id,
+                "group_name": group_name,
+                "entity_name": entity_name,
+                "reason": f"问句命中分组触发词「{matched_term}」",
+            }
+        )
+
+    # 5) 触发的业务口径规则
+    business_rules: list[dict[str, Any]] = []
+    seen_rules: set[str] = set()
+    for rule in safe_rules:
+        rule_id = str(rule.get("rule_id") or "").strip()
+        if rule_id and rule_id in seen_rules:
+            continue
+        if rule_id:
+            seen_rules.add(rule_id)
+        business_rules.append(
+            {
+                "rule_id": rule_id,
+                "rule_name": str(rule.get("rule_name") or rule_id).strip(),
+                "rule_type": str(rule.get("rule_type") or "").upper(),
+                "reason": _trace_rule_reason(
+                    rule, entity_names=entity_names, domain_names=domain_names
+                ),
+            }
+        )
+
+    payload = {
+        "entities": entities,
+        "field_groups": field_groups,
+        "fields": fields,
+        "value_groundings": value_groundings,
+        "business_rules": business_rules,
+        "filtered_noise": _trace_filtered_noise(meta["noise_pools"]),
+    }
+    return RecallTracePayload(**payload).model_dump(mode="json")
+
+
 def _recall_pools_legacy_base(
     question: str,
     top_k: int = 15,
@@ -1214,7 +1723,7 @@ def _recall_pools_legacy_base(
     ]
     scores = [raw_scores[idx] * weights[idx] for idx in range(len(pools))]
 
-    # 0. 值级锚定前置：字典精确命中 / 主数据角色锚定的目标字段池强制置顶提权
+    # 0. 值级锚定前置：字典精确命中 / 主数据角色锚定的目标语义字段强制置顶提权
     pool_index = {pool["pool_id"]: idx for idx, pool in enumerate(pools)}
     catalog = {pool["pool_id"]: pool for pool in pools}
     grounding = value_grounding_service.ground_question(question or "", catalog=catalog)
@@ -1231,7 +1740,7 @@ def _recall_pools_legacy_base(
         if match.resolved_pool_id:
             grounded_terms.setdefault(match.resolved_pool_id, match.matched_text)
 
-    # 1. 精确同义词/名称保底命中（命中业务域内字段池优先，其余按出现位置与词长）
+    # 1. 精确同义词/名称保底命中（命中业务域内语义字段优先，其余按出现位置与词长）
     exact_hits: list[tuple[int, int, int, str, str]] = []
     exact_term_by_pool: dict[str, str] = {}
     for idx, pool in enumerate(pools):
@@ -1302,12 +1811,30 @@ def _recall_pools_legacy_with_context(
     matched_domains = domains if domains is not None else match_domains(q)
     base_results = _recall_pools_legacy_base(q, top_k=top_k, domains=matched_domains)
     context = _augment_recall_context(q, base_results, matched_domains)
+    with _LOCK:
+        legacy_catalog = {
+            str(pool.get("pool_id") or ""): copy.deepcopy(pool)
+            for pool in _POOLS
+            if pool.get("pool_id") and not is_noise_pool(pool)
+        }
+    legacy_grounding = value_grounding_service.ground_question(
+        q, catalog=legacy_catalog
+    )
+    recall_trace = build_recall_trace(
+        q,
+        context["pools"],
+        domains=matched_domains,
+        matched_field_groups=context["matched_field_groups"],
+        triggered_rules=context["triggered_rules"],
+        grounding=legacy_grounding,
+    )
     return {
         "pools": context["pools"],
         "domains": matched_domains,
         "triggered_rules": context["triggered_rules"],
         "matched_field_groups": context["matched_field_groups"],
         "filtered_noise_count": context["filtered_noise_count"],
+        "recall_trace": recall_trace,
     }
 
 
@@ -1728,7 +2255,7 @@ def _value_route(
         candidate["score"] = float(score)
         value_hit_map[pool_id] = candidate
 
-    # 实体值命中：优先归属 entity_index_key 绑定的字段池（如产品名称），并同步提权目标代码池
+    # 实体值命中：优先归属 entity_index_key 绑定的语义字段（如产品名称），并同步提权目标代码池
     for match in merged_matches.values():
         entity_key = str(match.get("entity_index_key") or "")
         matched_term = str(match.get("matched_term") or "")
@@ -1918,7 +2445,7 @@ def _grounding_value_hits(
     anchored_ids: list[str],
     catalog: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """将值级锚定命中的字段池构造为最高优先级的 value 分路候选。"""
+    """将值级锚定命中的语义字段构造为最高优先级的 value 分路候选。"""
     hits: list[dict[str, Any]] = []
     for pool_id in anchored_ids:
         if pool_id not in catalog:
@@ -1958,7 +2485,7 @@ def _enforce_grounded_pools(
     catalog: dict[str, dict[str, Any]],
     grounding: Any,
 ) -> list[dict[str, Any]]:
-    """确保值级锚定字段池 100% 进入 Top K 并置于最前列。"""
+    """确保值级锚定语义字段 100% 进入 Top K 并置于最前列。"""
     if not anchored_ids:
         return completed
     remaining = {
@@ -2190,7 +2717,7 @@ def debug_recall(
         except Exception as exc:  # noqa: BLE001 - 图补全失败不阻断召回主链路
             logger.warning("关系网图拓扑补全失败，保留精排结果：%s", exc)
 
-    # 值级锚定字段池强制置顶，确保目标语义字段 100% 进入 Top K
+    # 值级锚定语义字段强制置顶，确保目标语义字段 100% 进入 Top K
     completed_pools = _enforce_grounded_pools(
         completed_pools, anchored_ids, catalog, grounding_result
     )
@@ -2199,6 +2726,14 @@ def debug_recall(
         pool for pool in completed_pools if not is_noise_pool(pool)
     ]
 
+    recall_trace = build_recall_trace(
+        q,
+        completed_pools,
+        domains=matched_domains,
+        matched_field_groups=matched_field_groups,
+        triggered_rules=triggered_rules,
+        grounding=grounding_result,
+    )
     total_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
         "question": q,
@@ -2219,6 +2754,7 @@ def debug_recall(
         "triggered_rules": triggered_rules,
         "matched_field_groups": matched_field_groups,
         "filtered_noise_count": filtered_noise_count,
+        "recall_trace": recall_trace,
         "params": {
             "bm25_weight": resolved_bm25_weight,
             "vector_weight": resolved_vector_weight,
@@ -2257,6 +2793,14 @@ def recall_with_context(
             "triggered_rules": [],
             "matched_field_groups": [],
             "filtered_noise_count": noise_count(),
+            "recall_trace": build_recall_trace(
+                question,
+                [],
+                domains=domains,
+                matched_field_groups=[],
+                triggered_rules=[],
+                grounding=None,
+            ),
         }
     try:
         diagnostics = debug_recall(question, es_index_name=None, top_k=top_k)
@@ -2274,6 +2818,7 @@ def recall_with_context(
                 "filtered_noise_count": int(
                     diagnostics.get("filtered_noise_count") or 0
                 ),
+                "recall_trace": diagnostics.get("recall_trace") or {},
             }
     except Exception as exc:  # noqa: BLE001 - ES 未启用/别名缺失时保持旧召回兼容
         logger.debug("ES 混合召回不可用，回退本地 BM25：%s", exc)

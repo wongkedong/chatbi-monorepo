@@ -1,4 +1,4 @@
-"""cokecatalog 内部 HTTP 客户端：仅通过 HTTP 同步字段池快照，严禁直连数据库。"""
+"""cokecatalog 内部 HTTP 客户端：仅通过 HTTP 同步语义字段快照，严禁直连数据库。"""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ class CoreServiceClientError(RuntimeError):
 
 
 async def fetch_pools_snapshot(settings: Settings | None = None) -> list[dict[str, Any]]:
-    """主动回拉 cokecatalog 的活跃字段池快照。"""
+    """主动回拉 cokecatalog 的活跃语义字段快照。"""
     settings = settings or get_settings()
     if not settings.CORE_SERVICE_URL:
-        raise CoreServiceClientError("CORE_SERVICE_URL 未配置，无法回拉字段池快照")
+        raise CoreServiceClientError("CORE_SERVICE_URL 未配置，无法回拉语义字段快照")
 
     url = f"{settings.CORE_SERVICE_URL}/internal/v1/meta/pools/snapshot"
     headers = {"X-Internal-Token": settings.INTERNAL_TOKEN}
@@ -29,9 +29,9 @@ async def fetch_pools_snapshot(settings: Settings | None = None) -> list[dict[st
             response.raise_for_status()
             payload = response.json()
     except httpx.HTTPError as exc:
-        raise CoreServiceClientError(f"拉取字段池快照失败：{exc}") from exc
+        raise CoreServiceClientError(f"拉取语义字段快照失败：{exc}") from exc
     except ValueError as exc:
-        raise CoreServiceClientError("字段池快照响应不是合法 JSON") from exc
+        raise CoreServiceClientError("语义字段快照响应不是合法 JSON") from exc
 
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, dict)]
@@ -40,7 +40,7 @@ async def fetch_pools_snapshot(settings: Settings | None = None) -> list[dict[st
             value = payload.get(key)
             if isinstance(value, list):
                 return [item for item in value if isinstance(item, dict)]
-    raise CoreServiceClientError("字段池快照响应格式不符合契约（缺少 pools 列表）")
+    raise CoreServiceClientError("语义字段快照响应格式不符合契约（缺少 pools 列表）")
 
 
 async def fetch_meta_snapshot(settings: Settings | None = None) -> dict[str, Any]:

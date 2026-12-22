@@ -69,7 +69,7 @@ def rebuild_lineage() -> dict[str, Any]:
 
 @router.post("/lineage/impact", response_model=ImpactAssessmentResponse)
 def assess_lineage_impact(payload: ImpactAssessmentRequest) -> dict[str, Any]:
-    """变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 字段池起点。"""
+    """变更前置影响评估：支持物理表（可精确到列）/ 数据对象 / 语义字段起点。"""
     try:
         return lineage_service.assess_impact(
             payload.node_type, payload.node_id, payload.column_name
