@@ -502,6 +502,12 @@ def create_entity(payload: Any) -> dict[str, Any]:
         ).fetchone()
         if exists is not None:
             raise EntityValidationError(f"业务实体已存在：{entity_id}")
+        if domain_id:
+            domain = conn.execute(
+                "SELECT 1 FROM meta_domain WHERE domain_id = %s", (domain_id,)
+            ).fetchone()
+            if domain is None:
+                raise EntityValidationError(f"业务域不存在：{domain_id}")
         conn.execute(
             "INSERT INTO meta_entity "
             "(entity_id, entity_name, entity_type, business_key_name, business_key_type, "
@@ -579,6 +585,15 @@ def update_entity(entity_id: str, payload: Any) -> dict[str, Any]:
         ).fetchone()
         if existing is None:
             raise EntityNotFoundError(f"业务实体不存在：{entity_key}")
+        if updates.get("domain_id"):
+            domain = conn.execute(
+                "SELECT 1 FROM meta_domain WHERE domain_id = %s",
+                (updates["domain_id"],),
+            ).fetchone()
+            if domain is None:
+                raise EntityValidationError(
+                    f"业务域不存在：{updates['domain_id']}"
+                )
         if updates:
             set_clause = ", ".join(f"{column} = %s" for column in updates)
             params = list(updates.values()) + [entity_key]
@@ -608,14 +623,254 @@ def delete_entity(entity_id: str) -> None:
         ).fetchone()
         if existing is None:
             raise EntityNotFoundError(f"业务实体不存在：{entity_key}")
+
+        relation_rows = conn.execute(
+            "SELECT relation_id, relation_label FROM meta_entity_relation "
+            "WHERE source_entity_id = %s OR target_entity_id = %s "
+            "ORDER BY relation_id",
+            (entity_key, entity_key),
+        ).fetchall()
+        field_rows = conn.execute(
+            "SELECT pool_id, pool_name FROM meta_field_pool "
+            "WHERE entity_id = %s "
+            "   OR group_id IN ("
+            "       SELECT group_id FROM meta_field_group WHERE entity_id = %s"
+            "   ) "
+            "ORDER BY pool_id",
+            (entity_key, entity_key),
+        ).fetchall()
+        if relation_rows or field_rows:
+            parts: list[str] = []
+            if relation_rows:
+                parts.append(
+                    "实体关系："
+                    + ", ".join(
+                        f"{row['relation_id']}（{row['relation_label']}）"
+                        for row in relation_rows
+                    )
+                )
+            if field_rows:
+                parts.append(
+                    "语义字段："
+                    + ", ".join(
+                        f"{row['pool_id']}（{row['pool_name']}）"
+                        for row in field_rows
+                    )
+                )
+            raise EntityValidationError(
+                f"无法删除业务实体 {entity_key}：仍存在引用项（"
+                + "；".join(parts)
+                + "），请先解除引用后再删除",
+                status_code=409,
+            )
+
         conn.execute("DELETE FROM meta_entity WHERE entity_id = %s", (entity_key,))
         conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
     _refresh_lineage_safely()
+
+
+# ---------------------------------------------------------------------------
+# 实体下字段分组 CRUD（业务主题面，不参与实体关系 JOIN 拓扑）
+# ---------------------------------------------------------------------------
+
+
+def _row_to_field_group(row: Any) -> dict[str, Any]:
+    return {
+        "group_id": str(row["group_id"]),
+        "entity_id": str(row["entity_id"]),
+        "group_name": str(row["group_name"]),
+        "trigger_keywords": [
+            str(item) for item in (row.get("trigger_keywords") or [])
+        ],
+        "sort_order": int(row.get("sort_order") or 0),
+        "description": str(row.get("description") or ""),
+        "created_at": _to_iso(row.get("created_at")),
+        "updated_at": _to_iso(row.get("updated_at")),
+    }
+
+
+def _ensure_entity_exists(conn: Any, entity_id: str) -> Any:
+    entity_key = str(entity_id or "").strip()
+    row = conn.execute(
+        "SELECT * FROM meta_entity WHERE entity_id = %s", (entity_key,)
+    ).fetchone()
+    if row is None:
+        raise EntityNotFoundError(f"业务实体不存在：{entity_key}")
+    return row
+
+
+def list_field_groups(entity_id: str) -> list[dict[str, Any]]:
+    conn = get_meta_conn()
+    try:
+        _ensure_entity_exists(conn, entity_id)
+        rows = conn.execute(
+            "SELECT * FROM meta_field_group WHERE entity_id = %s "
+            "ORDER BY sort_order, group_id",
+            (str(entity_id).strip(),),
+        ).fetchall()
+        return [_row_to_field_group(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def get_field_group(entity_id: str, group_id: str) -> dict[str, Any]:
+    conn = get_meta_conn()
+    try:
+        _ensure_entity_exists(conn, entity_id)
+        row = conn.execute(
+            "SELECT * FROM meta_field_group WHERE group_id = %s AND entity_id = %s",
+            (str(group_id).strip(), str(entity_id).strip()),
+        ).fetchone()
+        if row is None:
+            raise EntityNotFoundError(f"字段分组不存在：{group_id}")
+        return _row_to_field_group(row)
+    finally:
+        conn.close()
+
+
+def create_field_group(entity_id: str, payload: Any) -> dict[str, Any]:
+    entity_key = str(entity_id or "").strip()
+    data = _as_payload_dict(payload)
+    group_name = str(data.get("group_name") or "").strip()
+    if not group_name:
+        raise EntityValidationError("group_name 不能为空")
+    trigger_keywords = _normalize_trigger_keywords(data.get("trigger_keywords"))
+    group_id = str(data.get("group_id") or "").strip() or (
+        f"grp_{uuid.uuid4().hex[:12]}"
+    )
+    try:
+        sort_order = int(data.get("sort_order") or 0)
+    except (TypeError, ValueError) as exc:
+        raise EntityValidationError("sort_order 必须为整数") from exc
+    description = str(data.get("description") or "")
+
+    conn = get_meta_conn()
+    try:
+        _ensure_entity_exists(conn, entity_key)
+        duplicate = conn.execute(
+            "SELECT 1 FROM meta_field_group WHERE group_id = %s", (group_id,)
+        ).fetchone()
+        if duplicate is not None:
+            raise EntityValidationError(f"字段分组已存在：{group_id}")
+        conn.execute(
+            "INSERT INTO meta_field_group "
+            "(group_id, entity_id, group_name, trigger_keywords, sort_order, description) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (
+                group_id,
+                entity_key,
+                group_name,
+                trigger_keywords,
+                sort_order,
+                description,
+            ),
+        )
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return get_field_group(entity_key, group_id)
+
+
+def update_field_group(entity_id: str, group_id: str, payload: Any) -> dict[str, Any]:
+    entity_key = str(entity_id or "").strip()
+    group_key = str(group_id or "").strip()
+    data = (
+        payload.model_dump(exclude_unset=True)
+        if hasattr(payload, "model_dump")
+        else dict(payload or {})
+    )
+    updates: dict[str, Any] = {}
+    if "group_name" in data and data["group_name"] is not None:
+        name = str(data["group_name"]).strip()
+        if not name:
+            raise EntityValidationError("group_name 不能为空")
+        updates["group_name"] = name
+    if "trigger_keywords" in data and data["trigger_keywords"] is not None:
+        updates["trigger_keywords"] = _normalize_trigger_keywords(
+            data["trigger_keywords"]
+        )
+    if "sort_order" in data and data["sort_order"] is not None:
+        try:
+            updates["sort_order"] = int(data["sort_order"])
+        except (TypeError, ValueError) as exc:
+            raise EntityValidationError("sort_order 必须为整数") from exc
+    if "description" in data and data["description"] is not None:
+        updates["description"] = str(data["description"])
+
+    conn = get_meta_conn()
+    try:
+        _ensure_entity_exists(conn, entity_key)
+        existing = conn.execute(
+            "SELECT 1 FROM meta_field_group WHERE group_id = %s AND entity_id = %s",
+            (group_key, entity_key),
+        ).fetchone()
+        if existing is None:
+            raise EntityNotFoundError(f"字段分组不存在：{group_key}")
+        if updates:
+            set_clause = ", ".join(f"{column} = %s" for column in updates)
+            params = list(updates.values()) + [group_key, entity_key]
+            conn.execute(
+                f"UPDATE meta_field_group SET {set_clause}, updated_at = now() "
+                "WHERE group_id = %s AND entity_id = %s",
+                params,
+            )
+            conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return get_field_group(entity_key, group_key)
+
+
+def delete_field_group(entity_id: str, group_id: str) -> None:
+    """删除字段分组：其下语义字段 group_id 安全置空，绝不级联删除字段。"""
+    entity_key = str(entity_id or "").strip()
+    group_key = str(group_id or "").strip()
+    conn = get_meta_conn()
+    try:
+        _ensure_entity_exists(conn, entity_key)
+        existing = conn.execute(
+            "SELECT 1 FROM meta_field_group WHERE group_id = %s AND entity_id = %s",
+            (group_key, entity_key),
+        ).fetchone()
+        if existing is None:
+            raise EntityNotFoundError(f"字段分组不存在：{group_key}")
+        conn.execute(
+            "UPDATE meta_field_pool SET group_id = NULL, updated_at = now() "
+            "WHERE group_id = %s",
+            (group_key,),
+        )
+        conn.execute(
+            "DELETE FROM meta_field_group WHERE group_id = %s AND entity_id = %s",
+            (group_key, entity_key),
+        )
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _resolve_business_key_col(conn: Any, entity: Any, object_id: str) -> str:
@@ -849,6 +1104,16 @@ def _row_to_relation(row: Any) -> dict[str, Any]:
         join_keys = raw_keys
     else:
         join_keys = []
+    raw_override = row.get("physical_override_json")
+    if isinstance(raw_override, str):
+        try:
+            physical_override = json.loads(raw_override)
+        except json.JSONDecodeError:
+            physical_override = {}
+    elif isinstance(raw_override, dict):
+        physical_override = raw_override
+    else:
+        physical_override = {}
     return {
         "relation_id": str(row["relation_id"]),
         "source_entity_id": row["source_entity_id"],
@@ -860,6 +1125,9 @@ def _row_to_relation(row: Any) -> dict[str, Any]:
             str(item) for item in (row.get("trigger_keywords") or [])
         ],
         "join_keys": [dict(item) for item in join_keys if isinstance(item, dict)],
+        "physical_override_json": physical_override
+        if isinstance(physical_override, dict)
+        else {},
         "time_align_mode": row.get("time_align_mode") or "NONE",
         "is_active": bool(row.get("is_active", True)),
         "created_at": _to_iso(row.get("created_at")),
@@ -867,6 +1135,22 @@ def _row_to_relation(row: Any) -> dict[str, Any]:
         "source_entity_name": row.get("source_entity_name"),
         "target_entity_name": row.get("target_entity_name"),
     }
+
+
+def _normalize_physical_override(value: Any) -> dict[str, Any]:
+    if value is None or value == "":
+        return {}
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise EntityValidationError("physical_override_json 不是合法 JSON") from exc
+    if not isinstance(value, dict):
+        raise EntityValidationError("physical_override_json 必须为按 datasource_id 索引的 JSON 对象")
+    return {str(k): v for k, v in value.items()}
 
 
 def _normalize_join_keys(payload: dict[str, Any]) -> list[dict[str, str]]:
@@ -985,6 +1269,9 @@ def create_relation(payload: Any) -> dict[str, Any]:
     time_align_mode = str(data.get("time_align_mode") or "NONE").strip().upper()
     trigger_keywords = _normalize_trigger_keywords(data.get("trigger_keywords"))
     join_keys = _normalize_join_keys(data)
+    physical_override_json = _normalize_physical_override(
+        data.get("physical_override_json")
+    )
 
     if cardinality not in _ALLOWED_RELATION_CARDINALITIES:
         raise EntityValidationError("cardinality 必须为 1:1 / 1:N / N:1 / N:M")
@@ -1012,8 +1299,9 @@ def create_relation(payload: Any) -> dict[str, Any]:
         conn.execute(
             "INSERT INTO meta_entity_relation "
             "(relation_id, source_entity_id, target_entity_id, cardinality, join_type, "
-            " relation_label, trigger_keywords, join_keys_json, time_align_mode, is_active) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " relation_label, trigger_keywords, join_keys_json, physical_override_json, "
+            " time_align_mode, is_active) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 relation_id,
                 source_id,
@@ -1023,6 +1311,7 @@ def create_relation(payload: Any) -> dict[str, Any]:
                 relation_label,
                 trigger_keywords,
                 Jsonb(join_keys),
+                Jsonb(physical_override_json),
                 time_align_mode,
                 bool(data.get("is_active", True)),
             ),
@@ -1037,6 +1326,10 @@ def create_relation(payload: Any) -> dict[str, Any]:
     finally:
         conn.close()
     _refresh_lineage_safely()
+    try:
+        sync_derived_object_relations(relation_id)
+    except Exception:  # noqa: BLE001 - 派生同步失败不静默吞掉数据，仅记录告警
+        logger.warning("实体关系 %s 派生同步物理对象关系失败", relation_id, exc_info=True)
     return get_relation(relation_id)
 
 
@@ -1073,6 +1366,10 @@ def update_relation(relation_id: str, payload: Any) -> dict[str, Any]:
                 "join_keys_json 不能为空，必须至少提供一组逻辑关联键"
             )
         updates["join_keys_json"] = Jsonb(join_keys)
+    if "physical_override_json" in data:
+        updates["physical_override_json"] = Jsonb(
+            _normalize_physical_override(data.get("physical_override_json"))
+        )
     if "time_align_mode" in data and data["time_align_mode"] is not None:
         mode = str(data["time_align_mode"]).strip().upper()
         if mode not in _ALLOWED_TIME_ALIGN_MODES:
@@ -1107,6 +1404,10 @@ def update_relation(relation_id: str, payload: Any) -> dict[str, Any]:
     finally:
         conn.close()
     _refresh_lineage_safely()
+    try:
+        sync_derived_object_relations(relation_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("实体关系 %s 派生同步物理对象关系失败", relation_id, exc_info=True)
     return get_relation(relation_id)
 
 
@@ -1130,6 +1431,494 @@ def delete_relation(relation_id: str) -> None:
     finally:
         conn.close()
     _refresh_lineage_safely()
+    try:
+        sync_derived_object_relations(relation_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("实体关系 %s 删除后清理派生物理对象关系失败", relation_id, exc_info=True)
+
+
+# ---------------------------------------------------------------------------
+# 单轨关系自动派生：实体关系保存/更新/删除时同步同库物理对象关联
+# ---------------------------------------------------------------------------
+
+_PAIR_LEFT_KEYS = (
+    "source_key",
+    "source_field",
+    "source_col",
+    "source_column",
+    "left_field",
+    "left_col",
+    "left_column",
+    "left",
+    "from_field",
+    "from_col",
+    "source",
+)
+_PAIR_RIGHT_KEYS = (
+    "target_key",
+    "target_field",
+    "target_col",
+    "target_column",
+    "right_field",
+    "right_col",
+    "right_column",
+    "right",
+    "to_field",
+    "to_col",
+    "target",
+)
+
+
+def _parse_relation_join_pairs(
+    join_keys: Any,
+) -> list[tuple[str, str]]:
+    if isinstance(join_keys, str):
+        try:
+            join_keys = json.loads(join_keys)
+        except json.JSONDecodeError:
+            join_keys = []
+    if not isinstance(join_keys, list):
+        return []
+    pairs: list[tuple[str, str]] = []
+    for item in join_keys:
+        if not isinstance(item, dict):
+            continue
+        left = next(
+            (item.get(key) for key in _PAIR_LEFT_KEYS if item.get(key) not in (None, "")),
+            None,
+        )
+        right = next(
+            (item.get(key) for key in _PAIR_RIGHT_KEYS if item.get(key) not in (None, "")),
+            None,
+        )
+        if left in (None, "") or right in (None, ""):
+            continue
+        left_text = str(left).strip()
+        right_text = str(right).strip()
+        if left_text and right_text:
+            pairs.append((left_text, right_text))
+    return pairs
+
+
+def _extract_pair_dict(item: Any) -> dict[str, str] | None:
+    if not isinstance(item, dict):
+        return None
+    left = next(
+        (item.get(key) for key in _PAIR_LEFT_KEYS if item.get(key) not in (None, "")),
+        None,
+    )
+    right = next(
+        (item.get(key) for key in _PAIR_RIGHT_KEYS if item.get(key) not in (None, "")),
+        None,
+    )
+    if left in (None, "") or right in (None, ""):
+        return None
+    left_text = str(left).strip()
+    right_text = str(right).strip()
+    if not left_text or not right_text:
+        return None
+    return {"left_field": left_text, "right_field": right_text}
+
+
+def _override_pairs_for_ds(
+    physical_override_json: Any, datasource_id: str
+) -> list[dict[str, str]]:
+    """解析 physical_override_json 中指定数据源的物理列覆盖配对（兼容多种写法）。"""
+    override = physical_override_json
+    if isinstance(override, str):
+        try:
+            override = json.loads(override)
+        except json.JSONDecodeError:
+            override = {}
+    if not isinstance(override, dict):
+        return []
+    raw: Any = override.get(datasource_id)
+    if raw is None:
+        for key, value in override.items():
+            if str(key) == datasource_id:
+                raw = value
+                break
+    if raw in (None, "", [], {}):
+        return []
+
+    pairs: list[dict[str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            pair = _extract_pair_dict(item)
+            if pair:
+                pairs.append(pair)
+    elif isinstance(raw, dict):
+        single = _extract_pair_dict(raw)
+        if single:
+            pairs.append(single)
+        else:
+            for key, value in raw.items():
+                if isinstance(value, str) and str(key).strip() and value.strip():
+                    pairs.append(
+                        {
+                            "left_field": str(key).strip(),
+                            "right_field": value.strip(),
+                        }
+                    )
+    deduped: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for pair in pairs:
+        marker = (pair["left_field"], pair["right_field"])
+        if marker in seen:
+            continue
+        seen.add(marker)
+        deduped.append(pair)
+    return deduped
+
+
+def _load_object_columns_safe(conn: Any, obj_row: Any) -> dict[str, dict[str, str]]:
+    """读取对象物理输出列：优先实时 schema 探针，不可达时降级语义字段映射。"""
+    obj_id = str(obj_row["obj_id"])
+    columns: dict[str, dict[str, str]] = {}
+    try:
+        columns.update(_mapped_columns(conn, obj_id))
+    except Exception:  # noqa: BLE001 - 映射读取失败仅降级
+        pass
+    datasource_id = str(obj_row.get("datasource_id") or "ds_default_pg")
+    sql_template = str(obj_row.get("sql_template") or "").strip()
+    if sql_template:
+        try:
+            schema = ds_manager.inspect_object_schema(
+                datasource_id, sql_template, timeout_sec=3
+            )
+            if schema.get("success"):
+                real_columns: dict[str, dict[str, str]] = {}
+                for item in schema.get("columns") or []:
+                    name = str(item.get("name") or "").strip()
+                    if not name:
+                        continue
+                    real_columns[name] = {
+                        "name": name,
+                        "type": str(item.get("type") or "OTHER"),
+                        "raw_type": str(item.get("raw_type") or ""),
+                    }
+                if real_columns:
+                    merged = dict(real_columns)
+                    for name, meta in columns.items():
+                        merged.setdefault(name, meta)
+                    return merged
+        except Exception:  # noqa: BLE001 - 探针异常回退映射列
+            pass
+    return columns
+
+
+def _load_pool_alias_map(conn: Any, object_id: str) -> dict[str, str]:
+    """构建对象列的逻辑别名映射（pool_id / pool_name / synonyms -> 物理列名）。"""
+    rows = conn.execute(
+        "SELECT pm.field_name AS field_name, pm.is_primary AS is_primary, "
+        "       fp.pool_id AS pool_id, fp.pool_name AS pool_name, "
+        "       fp.synonyms AS synonyms "
+        "FROM meta_pool_mapping pm "
+        "JOIN meta_field_pool fp ON fp.pool_id = pm.pool_id "
+        "WHERE pm.obj_id = %s ORDER BY pm.is_primary DESC",
+        (object_id,),
+    ).fetchall()
+    alias_map: dict[str, str] = {}
+    for row in rows:
+        field_name = str(row["field_name"] or "").strip()
+        if not field_name:
+            continue
+        candidates = [
+            row.get("pool_id"),
+            row.get("pool_name"),
+            *(row.get("synonyms") or []),
+        ]
+        for candidate in candidates:
+            text = str(candidate or "").strip()
+            if not text:
+                continue
+            alias_map.setdefault(text, field_name)
+            alias_map.setdefault(text.lower(), field_name)
+    return alias_map
+
+
+def _resolve_physical_column(
+    key: str,
+    entity_row: Any,
+    binding: Any,
+    columns: dict[str, dict[str, str]],
+    alias_map: dict[str, str],
+) -> str | None:
+    key_text = str(key or "").strip()
+    if not key_text:
+        return None
+    lower_columns = {str(name).lower(): str(name) for name in columns}
+    if key_text.lower() in lower_columns:
+        return lower_columns[key_text.lower()]
+
+    binding_key = str(binding.get("business_key_col") or "").strip()
+    entity_key_name = str(entity_row.get("business_key_name") or "").strip()
+    generic_keys = {
+        entity_key_name,
+        "business_key",
+        "business_key_col",
+        "业务键",
+        str(entity_row.get("entity_id") or ""),
+    }
+    if binding_key and (key_text == binding_key or key_text in generic_keys):
+        if not lower_columns:
+            return binding_key
+        return lower_columns.get(binding_key.lower())
+
+    mapped = alias_map.get(key_text) or alias_map.get(key_text.lower())
+    if mapped:
+        mapped_text = str(mapped).strip()
+        if not lower_columns:
+            return mapped_text
+        return lower_columns.get(mapped_text.lower())
+    return None
+
+
+def _derive_pair_join_keys(
+    relation: dict[str, Any],
+    datasource_id: str,
+    src_entity: Any,
+    tgt_entity: Any,
+    src_binding: Any,
+    tgt_binding: Any,
+    src_columns: dict[str, dict[str, str]],
+    tgt_columns: dict[str, dict[str, str]],
+    src_aliases: dict[str, str],
+    tgt_aliases: dict[str, str],
+) -> list[dict[str, str]]:
+    override_pairs = _override_pairs_for_ds(
+        relation.get("physical_override_json") or {}, datasource_id
+    )
+    if override_pairs:
+        return override_pairs
+
+    logical_pairs = _parse_relation_join_pairs(relation.get("join_keys") or [])
+    if logical_pairs:
+        resolved: list[dict[str, str]] = []
+        all_resolved = True
+        for source_key, target_key in logical_pairs:
+            left_col = _resolve_physical_column(
+                source_key, src_entity, src_binding, src_columns, src_aliases
+            )
+            right_col = _resolve_physical_column(
+                target_key, tgt_entity, tgt_binding, tgt_columns, tgt_aliases
+            )
+            if not left_col or not right_col:
+                all_resolved = False
+                break
+            resolved.append({"left_field": left_col, "right_field": right_col})
+        if all_resolved and resolved and len(resolved) == len(logical_pairs):
+            return resolved
+
+    # 默认业务键回退：两端绑定业务键列均可用时直接按业务键配对
+    left_key = str(src_binding.get("business_key_col") or "").strip()
+    right_key = str(tgt_binding.get("business_key_col") or "").strip()
+    if not left_key or not right_key:
+        return []
+    left_lower = {str(name).lower(): str(name) for name in src_columns}
+    right_lower = {str(name).lower(): str(name) for name in tgt_columns}
+    left_col = left_lower.get(left_key.lower(), left_key if not left_lower else None)
+    right_col = right_lower.get(
+        right_key.lower(), right_key if not right_lower else None
+    )
+    if not left_col or not right_col:
+        return []
+    return [{"left_field": left_col, "right_field": right_col}]
+
+
+def _delete_stale_derived_edges(
+    conn: Any, relation_id: str, keep_pairs: set[tuple[str, str]]
+) -> int:
+    rows = conn.execute(
+        "SELECT edge_id, left_obj_id, right_obj_id FROM meta_join_edge "
+        "WHERE derived_from_entity_relation_id = %s",
+        (relation_id,),
+    ).fetchall()
+    removed = 0
+    for row in rows:
+        pair = (str(row["left_obj_id"]), str(row["right_obj_id"]))
+        if pair in keep_pairs:
+            continue
+        conn.execute("DELETE FROM meta_join_edge WHERE edge_id = %s", (row["edge_id"],))
+        removed += 1
+    return removed
+
+
+def sync_derived_object_relations(relation_id: str) -> dict[str, Any]:
+    """单轨关系派生同步：将实体关系幂等下沉到同库 meta_object_relation。
+
+    - 仅遍历两端实体在同一物理数据源下挂载的对象，严禁派生跨数据源边；
+    - 优先使用 physical_override_json 中该数据源的物理列覆盖配对；
+    - 否则按逻辑关联键解析物理列，解析失败时回退实体业务键列；
+    - 更新/删除实体关系时自动清理不再适用的派生边。
+    """
+    rel_id = str(relation_id or "").strip()
+    conn = get_meta_conn()
+    try:
+        relation_row = conn.execute(
+            _relation_select_sql("WHERE r.relation_id = %s "), (rel_id,)
+        ).fetchone()
+        if relation_row is None or not bool(relation_row.get("is_active", True)):
+            removed = _delete_stale_derived_edges(conn, rel_id, set())
+            conn.commit()
+            return {
+                "relation_id": rel_id,
+                "derived_count": 0,
+                "removed": removed,
+                "edges": [],
+            }
+
+        relation = _row_to_relation(relation_row)
+        source_id = str(relation["source_entity_id"])
+        target_id = str(relation["target_entity_id"])
+        entity_rows = conn.execute(
+            "SELECT * FROM meta_entity WHERE entity_id IN (%s, %s)",
+            (source_id, target_id),
+        ).fetchall()
+        entities = {str(row["entity_id"]): row for row in entity_rows}
+        src_entity = entities.get(source_id)
+        tgt_entity = entities.get(target_id)
+        if src_entity is None or tgt_entity is None:
+            removed = _delete_stale_derived_edges(conn, rel_id, set())
+            conn.commit()
+            return {
+                "relation_id": rel_id,
+                "derived_count": 0,
+                "removed": removed,
+                "edges": [],
+            }
+
+        binding_rows = conn.execute(
+            "SELECT b.*, o.obj_id AS obj_id, o.obj_name AS object_name, "
+            "       o.sql_template AS sql_template, o.status AS object_status, "
+            "       o.datasource_id AS object_datasource_id "
+            "FROM meta_entity_object_binding b "
+            "JOIN meta_data_object o ON o.obj_id = b.object_id "
+            "WHERE b.entity_id IN (%s, %s) "
+            "ORDER BY b.entity_id, b.datasource_id, "
+            "         CASE b.binding_role WHEN 'ANCHOR' THEN 0 "
+            "              WHEN 'SNAPSHOT' THEN 1 ELSE 2 END, b.binding_id",
+            (source_id, target_id),
+        ).fetchall()
+
+        buckets: dict[str, dict[str, list[dict[str, Any]]]] = {
+            source_id: {},
+            target_id: {},
+        }
+        for row in binding_rows:
+            if str(row.get("object_status") or "").strip().upper() == "DELETED":
+                continue
+            owner = str(row["entity_id"])
+            ds_id = str(
+                row.get("datasource_id") or row.get("object_datasource_id") or "ds_default_pg"
+            )
+            item = {
+                "binding": dict(row),
+                "obj_id": str(row.get("obj_id") or row["object_id"]),
+                "object_name": str(row.get("object_name") or ""),
+                "sql_template": str(row.get("sql_template") or ""),
+                "datasource_id": ds_id,
+            }
+            buckets.setdefault(owner, {}).setdefault(ds_id, []).append(item)
+
+        column_cache: dict[str, tuple[dict[str, dict[str, str]], dict[str, str]]] = {}
+
+        def _object_context(item: dict[str, Any]) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+            obj_id = item["obj_id"]
+            if obj_id not in column_cache:
+                obj_row = {
+                    "obj_id": obj_id,
+                    "datasource_id": item["datasource_id"],
+                    "sql_template": item["sql_template"],
+                }
+                columns = _load_object_columns_safe(conn, obj_row)
+                aliases = _load_pool_alias_map(conn, obj_id)
+                column_cache[obj_id] = (columns, aliases)
+            return column_cache[obj_id]
+
+        desired: dict[tuple[str, str], dict[str, Any]] = {}
+        src_ds_map = buckets.get(source_id, {})
+        tgt_ds_map = buckets.get(target_id, {})
+        common_ds_ids = sorted(set(src_ds_map) & set(tgt_ds_map))
+        edge_label = str(relation["relation_label"] or "")[:64]
+        for ds_id in common_ds_ids:
+            for src_item in src_ds_map[ds_id]:
+                src_columns, src_aliases = _object_context(src_item)
+                for tgt_item in tgt_ds_map[ds_id]:
+                    left_obj_id = src_item["obj_id"]
+                    right_obj_id = tgt_item["obj_id"]
+                    if left_obj_id == right_obj_id:
+                        continue
+                    tgt_columns, tgt_aliases = _object_context(tgt_item)
+                    join_keys = _derive_pair_join_keys(
+                        relation,
+                        ds_id,
+                        src_entity,
+                        tgt_entity,
+                        src_item["binding"],
+                        tgt_item["binding"],
+                        src_columns,
+                        tgt_columns,
+                        src_aliases,
+                        tgt_aliases,
+                    )
+                    if not join_keys:
+                        continue
+                    desired[(left_obj_id, right_obj_id)] = {
+                        "left_obj_id": left_obj_id,
+                        "right_obj_id": right_obj_id,
+                        "datasource_id": ds_id,
+                        "cardinality": relation["cardinality"],
+                        "join_type": relation["join_type"],
+                        "join_keys": join_keys,
+                        "relation_label": edge_label,
+                        "time_align_mode": relation["time_align_mode"],
+                        "description": (
+                            f"由实体关系「{edge_label}」自动派生（{rel_id}）"
+                        ),
+                        "derived_from_entity_relation_id": rel_id,
+                    }
+
+        for edge in desired.values():
+            conn.execute(
+                "INSERT INTO meta_join_edge "
+                "(left_obj_id, right_obj_id, cardinality, join_keys, description, "
+                " relation_label, time_align_mode, route_priority, join_type, "
+                " derived_from_entity_relation_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, 'NORMAL', %s, %s) "
+                "ON CONFLICT (left_obj_id, right_obj_id) DO UPDATE SET "
+                "  cardinality = EXCLUDED.cardinality, "
+                "  join_keys = EXCLUDED.join_keys, "
+                "  description = EXCLUDED.description, "
+                "  relation_label = EXCLUDED.relation_label, "
+                "  time_align_mode = EXCLUDED.time_align_mode, "
+                "  join_type = EXCLUDED.join_type, "
+                "  derived_from_entity_relation_id = EXCLUDED.derived_from_entity_relation_id",
+                (
+                    edge["left_obj_id"],
+                    edge["right_obj_id"],
+                    edge["cardinality"],
+                    Jsonb(edge["join_keys"]),
+                    edge["description"],
+                    edge["relation_label"],
+                    edge["time_align_mode"],
+                    edge["join_type"],
+                    rel_id,
+                ),
+            )
+        removed = _delete_stale_derived_edges(conn, rel_id, set(desired.keys()))
+        conn.commit()
+        return {
+            "relation_id": rel_id,
+            "derived_count": len(desired),
+            "removed": removed,
+            "edges": list(desired.values()),
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 # 兼容别名（供 Task 3/5 与同对实体多角色边场景复用）

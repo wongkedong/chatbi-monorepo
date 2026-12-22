@@ -23,6 +23,9 @@ from app.models.assets import (
     EntityRelationOut,
     EntityRelationUpdate,
     EntityUpdate,
+    FieldGroupCreate,
+    FieldGroupOut,
+    FieldGroupUpdate,
     MasterAliasOut,
     MasterValueSourceOut,
 )
@@ -91,6 +94,68 @@ async def delete_entity(entity_id: str) -> DeleteResponse:
     _call(entity_service.delete_entity, entity_id)
     await _sync_ai_index()
     return DeleteResponse(success=True, message=f"业务实体 {entity_id} 已删除")
+
+
+# ---------------------------------------------------------------------------
+# 实体下字段分组 CRUD（GET/POST/PUT/DELETE）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/entities/{entity_id}/groups", response_model=list[FieldGroupOut])
+def list_field_groups(entity_id: str) -> list[dict[str, Any]]:
+    return _call(entity_service.list_field_groups, entity_id)
+
+
+@router.post("/entities/{entity_id}/groups", response_model=FieldGroupOut)
+async def create_field_group(
+    entity_id: str, payload: FieldGroupCreate
+) -> dict[str, Any]:
+    result = _call(entity_service.create_field_group, entity_id, payload)
+    await _sync_ai_index()
+    return result
+
+
+@router.put("/entities/{entity_id}/groups/{group_id}", response_model=FieldGroupOut)
+async def update_field_group(
+    entity_id: str, group_id: str, payload: FieldGroupUpdate
+) -> dict[str, Any]:
+    result = _call(entity_service.update_field_group, entity_id, group_id, payload)
+    await _sync_ai_index()
+    return result
+
+
+@router.put("/entities/{entity_id}/groups", response_model=FieldGroupOut)
+async def update_field_group_by_payload(
+    entity_id: str,
+    payload: dict[str, Any],
+    group_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    target_group_id = group_id or payload.get("group_id")
+    if not target_group_id:
+        raise HTTPException(status_code=400, detail="group_id 不能为空")
+    result = _call(
+        entity_service.update_field_group, entity_id, str(target_group_id), payload
+    )
+    await _sync_ai_index()
+    return result
+
+
+@router.delete(
+    "/entities/{entity_id}/groups/{group_id}", response_model=DeleteResponse
+)
+async def delete_field_group(entity_id: str, group_id: str) -> DeleteResponse:
+    _call(entity_service.delete_field_group, entity_id, group_id)
+    await _sync_ai_index()
+    return DeleteResponse(success=True, message=f"字段分组 {group_id} 已删除")
+
+
+@router.delete("/entities/{entity_id}/groups", response_model=DeleteResponse)
+async def delete_field_group_by_query(
+    entity_id: str, group_id: str = Query(..., min_length=1)
+) -> DeleteResponse:
+    _call(entity_service.delete_field_group, entity_id, group_id)
+    await _sync_ai_index()
+    return DeleteResponse(success=True, message=f"字段分组 {group_id} 已删除")
 
 
 # ---------------------------------------------------------------------------

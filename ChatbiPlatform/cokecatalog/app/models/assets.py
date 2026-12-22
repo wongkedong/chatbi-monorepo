@@ -46,6 +46,20 @@ def _parse_json_list(raw: Any) -> list[Any]:
     return []
 
 
+def _parse_json_object(raw: Any) -> dict[str, Any]:
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
 # ---------------------------------------------------------------------------
 # 业务实体
 # ---------------------------------------------------------------------------
@@ -206,6 +220,7 @@ class EntityRelationCreate(BaseModel):
     trigger_keywords: list[str] = Field(default_factory=list)
     join_keys: list[dict[str, str]] = Field(default_factory=list)
     join_keys_json: list[Any] | str | None = None
+    physical_override_json: dict[str, Any] = Field(default_factory=dict)
     time_align_mode: str = "NONE"
     is_active: bool = True
 
@@ -226,6 +241,7 @@ class EntityRelationCreate(BaseModel):
         self.join_keys = [
             {str(k): str(v) for k, v in item.items()} for item in (self.join_keys or [])
         ]
+        self.physical_override_json = _parse_json_object(self.physical_override_json)
         if self.relation_id is not None:
             self.relation_id = str(self.relation_id).strip() or None
         return self
@@ -238,6 +254,7 @@ class EntityRelationUpdate(BaseModel):
     trigger_keywords: list[str] | None = None
     join_keys: list[dict[str, str]] | None = None
     join_keys_json: list[Any] | str | None = None
+    physical_override_json: dict[str, Any] | None = None
     time_align_mode: str | None = None
     is_active: bool | None = None
 
@@ -264,6 +281,8 @@ class EntityRelationUpdate(BaseModel):
             self.join_keys = [
                 {str(k): str(v) for k, v in item.items()} for item in self.join_keys
             ]
+        if self.physical_override_json is not None:
+            self.physical_override_json = _parse_json_object(self.physical_override_json)
         return self
 
 
@@ -276,12 +295,77 @@ class EntityRelationOut(BaseModel):
     relation_label: str
     trigger_keywords: list[str] = Field(default_factory=list)
     join_keys: list[dict[str, str]] = Field(default_factory=list)
+    physical_override_json: dict[str, Any] = Field(default_factory=dict)
     time_align_mode: str = "NONE"
     is_active: bool = True
     created_at: str | None = None
     updated_at: str | None = None
     source_entity_name: str | None = None
     target_entity_name: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# 实体下字段分组（业务主题面，不参与 JOIN 拓扑）
+# ---------------------------------------------------------------------------
+
+
+class FieldGroupCreate(BaseModel):
+    group_id: str | None = None
+    group_name: str = Field(min_length=1, max_length=64)
+    trigger_keywords: list[str] = Field(default_factory=list)
+    sort_order: int = 0
+    description: str = ""
+
+    @model_validator(mode="after")
+    def _normalize_group(self) -> "FieldGroupCreate":
+        if self.group_id is not None:
+            self.group_id = str(self.group_id).strip() or None
+        self.group_name = str(self.group_name).strip()
+        if not self.group_name:
+            raise ValueError("group_name 不能为空")
+        keywords: list[str] = []
+        for item in self.trigger_keywords or []:
+            word = str(item).strip()
+            if word and word not in keywords:
+                keywords.append(word)
+        self.trigger_keywords = keywords
+        self.description = str(self.description or "")
+        return self
+
+
+class FieldGroupUpdate(BaseModel):
+    group_name: str | None = None
+    trigger_keywords: list[str] | None = None
+    sort_order: int | None = None
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def _normalize_group_update(self) -> "FieldGroupUpdate":
+        if self.group_name is not None:
+            self.group_name = str(self.group_name).strip()
+            if not self.group_name:
+                raise ValueError("group_name 不能为空")
+        if self.trigger_keywords is not None:
+            keywords: list[str] = []
+            for item in self.trigger_keywords:
+                word = str(item).strip()
+                if word and word not in keywords:
+                    keywords.append(word)
+            self.trigger_keywords = keywords
+        if self.description is not None:
+            self.description = str(self.description)
+        return self
+
+
+class FieldGroupOut(BaseModel):
+    group_id: str
+    entity_id: str
+    group_name: str
+    trigger_keywords: list[str] = Field(default_factory=list)
+    sort_order: int = 0
+    description: str = ""
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 # ---------------------------------------------------------------------------

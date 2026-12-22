@@ -42,6 +42,9 @@ PHASE6B_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase6
 PHASE7A_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase7a.sql"
 PHASE8_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase8.sql"
 PHASE9_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase9.sql"
+PHASE10A_MIGRATION_SQL = (
+    Path(__file__).resolve().parent / "migrations" / "phase10a.sql"
+)
 
 # Phase 3B-1 默认本地 Mock Webhook 告警通道（固定 UUID 保证幂等）
 DEFAULT_ALERT_CHANNEL_ID = "3b100000-0000-4000-8000-000000000001"
@@ -479,6 +482,8 @@ def seed_warehouse(conn: psycopg.Connection) -> None:
 # ---------------------------------------------------------------------------
 
 METADATA_DDL_STATEMENTS: list[str] = [
+    "DROP TABLE IF EXISTS meta_business_rule CASCADE",
+    "DROP TABLE IF EXISTS meta_field_group CASCADE",
     "DROP TABLE IF EXISTS meta_entity_object_binding CASCADE",
     "DROP TABLE IF EXISTS meta_entity_relation CASCADE",
     "DROP TABLE IF EXISTS meta_master_value_source CASCADE",
@@ -986,6 +991,11 @@ def _apply_phase9_migration(cur: psycopg.Cursor) -> None:
     cur.execute(PHASE9_MIGRATION_SQL.read_text(encoding="utf-8"))
 
 
+def _apply_phase10a_migration(cur: psycopg.Cursor) -> None:
+    """应用 phase10a.sql 幂等迁移：字段分组、业务口径规则与关系派生标记。"""
+    cur.execute(PHASE10A_MIGRATION_SQL.read_text(encoding="utf-8"))
+
+
 def seed_metadata(conn: psycopg.Connection) -> None:
     """重建并灌入元数据库（幂等）。"""
     with conn.cursor() as cur:
@@ -1076,6 +1086,8 @@ def seed_metadata(conn: psycopg.Connection) -> None:
         _apply_phase8_migration(cur)
         # Phase 9 幂等迁移：ModelOps SUMMARY 阶段独立模型绑定与开关
         _apply_phase9_migration(cur)
+        # Phase 10A 幂等迁移：字段分组、业务口径规则与单轨关系派生列
+        _apply_phase10a_migration(cur)
     conn.commit()
 
 
@@ -1139,6 +1151,13 @@ def apply_phase8_migration(conn: psycopg.Connection) -> None:
     """对外暴露的 Phase 8 幂等迁移入口（执行 phase8.sql）。"""
     with conn.cursor() as cur:
         _apply_phase8_migration(cur)
+    conn.commit()
+
+
+def apply_phase10a_migration(conn: psycopg.Connection) -> None:
+    """对外暴露的 Phase 10A 幂等迁移入口（执行 phase10a.sql）。"""
+    with conn.cursor() as cur:
+        _apply_phase10a_migration(cur)
     conn.commit()
 
 
