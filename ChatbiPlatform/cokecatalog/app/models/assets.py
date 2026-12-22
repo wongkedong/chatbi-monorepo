@@ -369,6 +369,115 @@ class FieldGroupOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# 业务口径与规则（第 7 个资产模块）
+# ---------------------------------------------------------------------------
+
+ALLOWED_BUSINESS_RULE_TYPES = {
+    "NAMED_FILTER",
+    "DEFAULT_SCOPE",
+    "TERM_CONVENTION",
+}
+
+
+def _normalize_rule_keywords(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        raw = _parse_json_list(raw)
+    if not isinstance(raw, list):
+        return []
+    keywords: list[str] = []
+    for item in raw:
+        word = str(item).strip()
+        if word and word not in keywords:
+            keywords.append(word)
+    return keywords
+
+
+def _normalize_rule_filter_expr(raw: Any) -> dict[str, Any]:
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("filter_expr_json 必须为合法 JSON 对象") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("filter_expr_json 必须为 JSON 对象")
+    return raw
+
+
+class BusinessRuleCreate(BaseModel):
+    rule_id: str | None = None
+    rule_name: str = Field(min_length=1, max_length=128)
+    rule_type: str = Field(min_length=1)
+    domain_id: str | None = None
+    entity_id: str | None = None
+    trigger_keywords: list[str] = Field(default_factory=list)
+    filter_expr_json: Any = Field(default_factory=dict)
+    rule_prompt_text: str = ""
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def _normalize_create(self) -> "BusinessRuleCreate":
+        if self.rule_id is not None:
+            self.rule_id = str(self.rule_id).strip() or None
+        self.rule_name = str(self.rule_name).strip()
+        self.rule_type = _normalize_upper(self.rule_type)
+        self.domain_id = (
+            str(self.domain_id).strip() if self.domain_id not in (None, "") else None
+        )
+        self.entity_id = (
+            str(self.entity_id).strip() if self.entity_id not in (None, "") else None
+        )
+        self.trigger_keywords = _normalize_rule_keywords(self.trigger_keywords)
+        self.filter_expr_json = _normalize_rule_filter_expr(self.filter_expr_json)
+        self.rule_prompt_text = str(self.rule_prompt_text or "").strip()
+        return self
+
+
+class BusinessRuleUpdate(BaseModel):
+    rule_name: str | None = None
+    rule_type: str | None = None
+    domain_id: str | None = None
+    entity_id: str | None = None
+    trigger_keywords: list[str] | None = None
+    filter_expr_json: Any | None = None
+    rule_prompt_text: str | None = None
+    is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def _normalize_update(self) -> "BusinessRuleUpdate":
+        if self.rule_name is not None:
+            self.rule_name = str(self.rule_name).strip()
+        if self.rule_type is not None:
+            self.rule_type = _normalize_upper(self.rule_type)
+        if self.domain_id is not None:
+            self.domain_id = str(self.domain_id).strip() or None
+        if self.entity_id is not None:
+            self.entity_id = str(self.entity_id).strip() or None
+        if self.trigger_keywords is not None:
+            self.trigger_keywords = _normalize_rule_keywords(self.trigger_keywords)
+        if self.filter_expr_json is not None:
+            self.filter_expr_json = _normalize_rule_filter_expr(self.filter_expr_json)
+        if self.rule_prompt_text is not None:
+            self.rule_prompt_text = str(self.rule_prompt_text).strip()
+        return self
+
+
+class BusinessRuleOut(BaseModel):
+    rule_id: str
+    rule_name: str
+    rule_type: str
+    domain_id: str | None = None
+    entity_id: str | None = None
+    trigger_keywords: list[str] = Field(default_factory=list)
+    filter_expr_json: dict[str, Any] = Field(default_factory=dict)
+    rule_prompt_text: str = ""
+    is_active: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+# ---------------------------------------------------------------------------
 # 标准字典
 # ---------------------------------------------------------------------------
 

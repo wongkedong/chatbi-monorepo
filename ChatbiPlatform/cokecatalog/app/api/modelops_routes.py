@@ -12,7 +12,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from app.models.meta import DeleteResponse
+from app.models.meta import (
+    DeleteResponse,
+    FewShotCreate,
+    FewShotOut,
+    FewShotUpdate,
+)
 from app.models.modelops import (
     AbMetricsResponse,
     AnnotateAuditRequest,
@@ -34,6 +39,7 @@ from app.services import (
     annotation_service,
     evaluation_service,
     memory_feedback_service,
+    meta_service,
     model_routing_service,
 )
 from app.services.annotation_service import (
@@ -52,6 +58,7 @@ from app.services.model_routing_service import (
     ModelRouteNotFoundError,
     ModelRouteValidationError,
 )
+from app.services.meta_service import MetaNotFoundError, MetaValidationError
 
 router = APIRouter(
     prefix="/api/v1/modelops",
@@ -68,6 +75,7 @@ def _handle_error(exc: Exception) -> HTTPException:
             ModelRouteNotFoundError,
             EvaluationNotFoundError,
             MemoryNotFoundError,
+            MetaNotFoundError,
         ),
     ):
         return HTTPException(status_code=404, detail=str(exc))
@@ -78,6 +86,7 @@ def _handle_error(exc: Exception) -> HTTPException:
             ModelRouteValidationError,
             EvaluationValidationError,
             MemoryValidationError,
+            MetaValidationError,
         ),
     ):
         return HTTPException(status_code=400, detail=str(exc))
@@ -336,6 +345,15 @@ def list_memories(
         raise _handle_error(exc) from exc
 
 
+@router.get("/memories/{memory_id}")
+def get_memory(memory_id: str) -> dict[str, Any]:
+    """查询单条脱敏候选记忆详情。"""
+    try:
+        return memory_feedback_service.get_memory(memory_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
 @router.post("/memories/{memory_id}/approve")
 async def approve_memory(
     memory_id: str,
@@ -362,3 +380,50 @@ async def reject_memory(
         )
     except Exception as exc:  # noqa: BLE001
         raise _handle_error(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# Phase 10A：Few-Shot 兼容别名（与 /api/v1/meta/few-shots 同源，便于新页统一调用）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/few-shots", response_model=list[FewShotOut])
+def list_few_shots(
+    domain_id: str | None = Query(default=None),
+) -> list[dict[str, Any]]:
+    try:
+        return meta_service.list_few_shots(domain_id)
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
+@router.post("/few-shots", response_model=FewShotOut)
+async def create_few_shot(payload: FewShotCreate) -> dict[str, Any]:
+    try:
+        result = meta_service.create_few_shot(payload)
+        await meta_service.notify_ai_index_changed()
+        return result
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
+@router.put("/few-shots/{shot_id}", response_model=FewShotOut)
+async def update_few_shot(
+    shot_id: str, payload: FewShotUpdate
+) -> dict[str, Any]:
+    try:
+        result = meta_service.update_few_shot(shot_id, payload)
+        await meta_service.notify_ai_index_changed()
+        return result
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+
+
+@router.delete("/few-shots/{shot_id}", response_model=DeleteResponse)
+async def delete_few_shot(shot_id: str) -> DeleteResponse:
+    try:
+        meta_service.delete_few_shot(shot_id)
+        await meta_service.notify_ai_index_changed()
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_error(exc) from exc
+    return DeleteResponse(success=True, message=f"Few-Shot 样例 {shot_id} 已删除")

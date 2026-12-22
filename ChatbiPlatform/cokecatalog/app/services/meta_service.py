@@ -115,6 +115,9 @@ def _row_to_pool(row: Any) -> dict[str, Any]:
         "column_comment": str(row.get("column_comment") or ""),
         "entity_id": row.get("entity_id"),
         "dict_id": row.get("dict_id"),
+        "group_id": row.get("group_id"),
+        "ai_visible": bool(row.get("ai_visible", True)),
+        "is_join_only": bool(row.get("is_join_only", False)),
         "created_at": _to_iso(row["created_at"]),
         "updated_at": _to_iso(row["updated_at"]),
     }
@@ -238,6 +241,11 @@ def get_active_pools_snapshot() -> list[dict[str, Any]]:
             "scope_type": pool["scope_type"],
             "owner_object_id": pool["owner_object_id"],
             "column_comment": pool["column_comment"],
+            "entity_id": pool.get("entity_id"),
+            "dict_id": pool.get("dict_id"),
+            "group_id": pool.get("group_id"),
+            "ai_visible": bool(pool.get("ai_visible", True)),
+            "is_join_only": bool(pool.get("is_join_only", False)),
         }
         for pool in pools
     ]
@@ -396,6 +404,13 @@ def create_pool(payload: Any) -> dict[str, Any]:
     column_comment = str(data.get("column_comment") or "").strip()
     entity_id = str(data.get("entity_id") or "").strip() or None
     dict_id = str(data.get("dict_id") or "").strip() or None
+    group_id = str(data.get("group_id") or "").strip() or None
+    fields_set = set(getattr(payload, "model_fields_set", data.keys()))
+    is_join_only = bool(data.get("is_join_only", False))
+    if is_join_only and "ai_visible" not in fields_set:
+        ai_visible = False
+    else:
+        ai_visible = bool(data.get("ai_visible", True))
 
     conn = get_meta_conn()
     try:
@@ -416,6 +431,12 @@ def create_pool(payload: Any) -> dict[str, Any]:
             ).fetchone()
             if dict_exists is None:
                 raise MetaValidationError(f"标准字典不存在：{dict_id}")
+        if group_id:
+            group_exists = conn.execute(
+                "SELECT 1 FROM meta_field_group WHERE group_id = %s", (group_id,)
+            ).fetchone()
+            if group_exists is None:
+                raise MetaValidationError(f"字段分组不存在：{group_id}")
         if owner_object_id:
             owner_exists = conn.execute(
                 "SELECT 1 FROM meta_data_object WHERE obj_id = %s",
@@ -435,9 +456,10 @@ def create_pool(payload: Any) -> dict[str, Any]:
             "(pool_id, pool_name, pool_desc, data_type, unit, lock_level, is_time_axis, "
             " synonyms, enum_values, status, domain_id, pool_kind, formula_expr, "
             " formula_deps, additivity, entity_index_key, masking_rule, unmask_roles, "
-            " scope_type, owner_object_id, column_comment, entity_id, dict_id) "
+            " scope_type, owner_object_id, column_comment, entity_id, dict_id, "
+            " group_id, ai_visible, is_join_only) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            " %s, %s, %s, %s, %s) "
+            " %s, %s, %s, %s, %s, %s, %s, %s) "
             "RETURNING *",
             (
                 pool_id,
@@ -463,6 +485,9 @@ def create_pool(payload: Any) -> dict[str, Any]:
                 column_comment,
                 entity_id,
                 dict_id,
+                group_id,
+                ai_visible,
+                is_join_only,
             ),
         ).fetchone()
         conn.commit()
@@ -579,6 +604,26 @@ def update_pool(pool_id: str, payload: Any) -> dict[str, Any]:
                 if dict_exists is None:
                     raise MetaValidationError(f"标准字典不存在：{dict_id_value}")
             updates["dict_id"] = dict_id_value
+        if "group_id" in data:
+            value = data["group_id"]
+            group_id_value = (
+                str(value).strip() if value is not None and str(value).strip() else None
+            )
+            if group_id_value:
+                group_exists = conn.execute(
+                    "SELECT 1 FROM meta_field_group WHERE group_id = %s",
+                    (group_id_value,),
+                ).fetchone()
+                if group_exists is None:
+                    raise MetaValidationError(f"字段分组不存在：{group_id_value}")
+            updates["group_id"] = group_id_value
+        if "ai_visible" in data:
+            updates["ai_visible"] = bool(data["ai_visible"])
+        if "is_join_only" in data:
+            join_only = bool(data["is_join_only"])
+            updates["is_join_only"] = join_only
+            if join_only and "ai_visible" not in data:
+                updates["ai_visible"] = False
 
         effective_kind = str(
             data.get("pool_kind", existing.get("pool_kind")) or "BASE"
@@ -1207,7 +1252,1029 @@ def _semantic_local_pool_id(object_id: str, physical_col: str) -> str:
     return (cleaned or f"pool_local_{uuid.uuid4().hex[:8]}")[:64]
 
 
-def import_semantic_fields(object_id: str) -> dict[str, Any]:
+def _inspect_object_columns(
+    obj_key: str, obj: dict[str, Any], *, allow_star: bool = True
+) -> list[dict[str, Any]]:
+    datasource_id = str(obj.get("datasource_id") or "ds_default_pg")
+    sql_template = str(obj.get("sql_template") or "").strip()
+    try:
+        inspection = sql_expander.inspect_and_expand_sql(datasource_id, sql_template)
+    except sql_expander.SqlExpandNotFoundError as exc:
+        raise MetaNotFoundError(str(exc)) from exc
+    except sql_expander.SqlExpandError as exc:
+        raise MetaValidationError(str(exc)) from exc
+    if not allow_star and inspection.get("has_star"):
+        raise MetaValidationError(
+            "对象 SQL 仍包含 SELECT * / t.*，请先使用自动展开功能转换为显式字段并保存"
+        )
+    return list(inspection.get("columns") or [])
+
+
+def _load_object_bindings(conn: Any, object_id: str) -> list[dict[str, Any]]:
+    try:
+        rows = conn.execute(
+            "SELECT b.entity_id AS entity_id, b.binding_role AS binding_role, "
+            "       b.business_key_col AS business_key_col, "
+            "       b.datasource_id AS datasource_id, "
+            "       e.entity_name AS entity_name, "
+            "       e.business_key_name AS business_key_name, "
+            "       e.business_key_type AS business_key_type, "
+            "       e.entity_type AS entity_type "
+            "FROM meta_entity_object_binding b "
+            "JOIN meta_entity e ON e.entity_id = b.entity_id "
+            "WHERE b.object_id = %s "
+            "ORDER BY CASE b.binding_role WHEN 'ANCHOR' THEN 0 "
+            "         WHEN 'SNAPSHOT' THEN 1 ELSE 2 END, b.binding_id",
+            (object_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    except Exception:  # noqa: BLE001 - 兼容旧库无绑定表
+        return []
+
+
+def _load_global_entity_keys(conn: Any) -> dict[str, list[dict[str, Any]]]:
+    """全局实体业务键物理列映射：physical_col_lower -> 关联实体列表。"""
+    key_map: dict[str, list[dict[str, Any]]] = {}
+
+    def _register(col: Any, entity: dict[str, Any]) -> None:
+        col_text = str(col or "").strip().lower()
+        if not col_text:
+            return
+        bucket = key_map.setdefault(col_text, [])
+        if not any(item.get("entity_id") == entity.get("entity_id") for item in bucket):
+            bucket.append(entity)
+
+    try:
+        binding_rows = conn.execute(
+            "SELECT DISTINCT b.business_key_col AS business_key_col, "
+            "       e.entity_id AS entity_id, e.entity_name AS entity_name, "
+            "       e.business_key_name AS business_key_name "
+            "FROM meta_entity_object_binding b "
+            "JOIN meta_entity e ON e.entity_id = b.entity_id "
+            "WHERE COALESCE(b.business_key_col, '') <> ''"
+        ).fetchall()
+        for row in binding_rows:
+            _register(
+                row.get("business_key_col"),
+                {
+                    "entity_id": str(row.get("entity_id") or ""),
+                    "entity_name": str(row.get("entity_name") or ""),
+                    "business_key_name": str(row.get("business_key_name") or ""),
+                },
+            )
+        # 通过语义字段名称匹配实体业务键名称，补充未显式绑定的实体物理键列
+        pool_rows = conn.execute(
+            "SELECT e.entity_id AS entity_id, e.entity_name AS entity_name, "
+            "       e.business_key_name AS business_key_name, "
+            "       pm.field_name AS field_name "
+            "FROM meta_entity e "
+            "JOIN meta_field_pool p ON lower(p.pool_name) = lower(e.business_key_name) "
+            "JOIN meta_pool_mapping pm ON pm.pool_id = p.pool_id "
+            "WHERE COALESCE(e.business_key_name, '') <> ''"
+        ).fetchall()
+        for row in pool_rows:
+            _register(
+                row.get("field_name"),
+                {
+                    "entity_id": str(row.get("entity_id") or ""),
+                    "entity_name": str(row.get("entity_name") or ""),
+                    "business_key_name": str(row.get("business_key_name") or ""),
+                },
+            )
+    except Exception:  # noqa: BLE001 - 兼容旧库
+        return key_map
+    return key_map
+
+
+def _load_entity_semantic_pools(conn: Any, entity_id: str) -> list[dict[str, Any]]:
+    """加载归属指定实体的候选语义字段（含该实体挂载对象上的映射信息）。"""
+    try:
+        rows = conn.execute(
+            "SELECT p.pool_id AS pool_id, p.pool_name AS pool_name, "
+            "       p.pool_desc AS pool_desc, p.column_comment AS column_comment, "
+            "       p.entity_id AS pool_entity_id, p.group_id AS group_id, "
+            "       p.ai_visible AS ai_visible, p.is_join_only AS is_join_only, "
+            "       p.scope_type AS scope_type, "
+            "       pm.obj_id AS mapped_obj_id, pm.field_name AS mapped_field_name, "
+            "       pm.is_primary AS mapped_is_primary "
+            "FROM meta_field_pool p "
+            "LEFT JOIN meta_pool_mapping pm ON pm.pool_id = p.pool_id "
+            "WHERE COALESCE(p.status, 'ACTIVE') = 'ACTIVE' "
+            "  AND (p.entity_id = %s OR pm.obj_id IN ("
+            "       SELECT object_id FROM meta_entity_object_binding WHERE entity_id = %s"
+            "  )) "
+            "ORDER BY p.pool_id, pm.mapping_id",
+            (entity_id, entity_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    except Exception:  # noqa: BLE001 - 兼容旧库
+        return []
+
+
+def _existing_mapping_for_object_column(
+    conn: Any, object_id: str, physical_col: str
+) -> dict[str, Any] | None:
+    try:
+        row = conn.execute(
+            "SELECT m.mapping_id AS mapping_id, m.pool_id AS pool_id, "
+            "       m.is_primary AS is_primary "
+            "FROM meta_pool_mapping m "
+            "WHERE m.obj_id = %s AND lower(m.field_name) = lower(%s) "
+            "ORDER BY m.is_primary DESC, m.mapping_id LIMIT 1",
+            (object_id, physical_col),
+        ).fetchone()
+        return dict(row) if row is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_TECHNICAL_JOIN_ONLY_COLUMNS = {
+    "id",
+    "updated_at",
+    "created_at",
+    "created_time",
+    "update_time",
+    "etl_time",
+    "load_time",
+}
+
+
+def _pick_entity_semantic_match(
+    entity_pools: list[dict[str, Any]],
+    physical_col: str,
+    comment: str,
+    binding_key_col: str,
+    entity_key_name: str,
+    object_id: str,
+) -> tuple[dict[str, Any] | None, bool, bool]:
+    """在同实体候选语义字段中为物理列匹配已有字段。
+
+    返回 (候选池映射行, 是否已有映射, 该映射是否主映射)。
+    """
+    col_lower = physical_col.strip().lower()
+    comment_lower = comment.strip().lower()
+    key_lower = binding_key_col.strip().lower()
+    entity_key_lower = entity_key_name.strip().lower()
+
+    own_rows = [
+        row
+        for row in entity_pools
+        if str(row.get("mapped_obj_id") or "") == object_id
+        and str(row.get("mapped_field_name") or "").strip().lower() == col_lower
+    ]
+    if own_rows:
+        best_own = sorted(own_rows, key=lambda r: not bool(r.get("mapped_is_primary")))[0]
+        return best_own, True, bool(best_own.get("mapped_is_primary"))
+
+    # 同实体兄弟对象上字段名一致的已有语义字段
+    sibling_rows = [
+        row
+        for row in entity_pools
+        if str(row.get("mapped_field_name") or "").strip().lower() == col_lower
+        and str(row.get("mapped_obj_id") or "").lower() != ""
+        and str(row.get("mapped_obj_id") or "") != object_id
+    ]
+    if sibling_rows:
+        chosen = sorted(
+            sibling_rows, key=lambda r: (not bool(r.get("mapped_is_primary")), str(r.get("pool_id")))
+        )[0]
+        return chosen, False, bool(chosen.get("mapped_is_primary"))
+
+    # 列注释 / 业务键名称与同实体语义字段名称匹配
+    if comment_lower:
+        by_comment = [
+            row
+            for row in entity_pools
+            if str(row.get("pool_name") or "").strip().lower() == comment_lower
+        ]
+        if by_comment:
+            chosen = sorted(
+                by_comment,
+                key=lambda r: (
+                    str(r.get("mapped_obj_id") or "") != object_id,
+                    not bool(r.get("mapped_is_primary")),
+                    str(r.get("pool_id")),
+                ),
+            )[0]
+            return chosen, False, bool(chosen.get("mapped_is_primary"))
+
+    if key_lower and col_lower == key_lower:
+        by_key = [
+            row
+            for row in entity_pools
+            if str(row.get("mapped_field_name") or "").strip().lower() == key_lower
+            or (
+                entity_key_lower
+                and str(row.get("pool_name") or "").strip().lower() == entity_key_lower
+            )
+            or (comment_lower and str(row.get("pool_name") or "").strip().lower() == comment_lower)
+        ]
+        if by_key:
+            chosen = sorted(
+                by_key,
+                key=lambda r: (
+                    not bool(r.get("mapped_is_primary")),
+                    str(r.get("pool_id")),
+                ),
+            )[0]
+            return chosen, False, bool(chosen.get("mapped_is_primary"))
+
+    return None, False, False
+
+
+def preview_semantic_import(object_id: str) -> dict[str, Any]:
+    """物理列一键导入智能预检：为每一列推荐 BIND_SECONDARY / MARK_JOIN_ONLY / CREATE_NEW。"""
+    obj_key = str(object_id or "").strip()
+    if not obj_key:
+        raise MetaValidationError("object_id 不能为空")
+    conn = get_meta_conn()
+    try:
+        obj_row = conn.execute(
+            "SELECT * FROM meta_data_object WHERE obj_id = %s", (obj_key,)
+        ).fetchone()
+        if obj_row is None:
+            raise MetaNotFoundError(f"数据对象不存在：{obj_key}")
+        obj = dict(obj_row)
+        columns = _inspect_object_columns(obj_key, obj, allow_star=True)
+        bindings = _load_object_bindings(conn, obj_key)
+        global_keys = _load_global_entity_keys(conn)
+
+        # 解析每个列（按实体视角计算推荐动作，优先 BIND_SECONDARY > MARK_JOIN_ONLY > CREATE_NEW）
+        entity_ids = [str(b["entity_id"]) for b in bindings]
+        binding_by_entity = {str(b["entity_id"]): b for b in bindings}
+        pools_by_entity: dict[str, list[dict[str, Any]]] = {
+            entity_id: _load_entity_semantic_pools(conn, entity_id)
+            for entity_id in entity_ids
+        }
+
+        preview_columns: list[dict[str, Any]] = []
+        summary = {"BIND_SECONDARY": 0, "MARK_JOIN_ONLY": 0, "CREATE_NEW": 0}
+        for column in columns:
+            physical_col = str(column.get("physical_col") or "").strip()
+            if not physical_col:
+                continue
+            comment = str(column.get("comment") or "").strip()
+            inferred_type = str(column.get("inferred_type") or "OTHER")
+            suggested_role = str(column.get("suggested_role") or "DIMENSION")
+            col_lower = physical_col.lower()
+            existing_mapping = _existing_mapping_for_object_column(
+                conn, obj_key, physical_col
+            )
+
+            chosen_action = "CREATE_NEW"
+            chosen_reason = f"全新业务属性/指标列：{physical_col}"
+            chosen_entity: dict[str, Any] | None = None
+            chosen_pool_row: dict[str, Any] | None = None
+            chosen_existing = False
+            chosen_primary = False
+
+            priority = {"BIND_SECONDARY": 0, "MARK_JOIN_ONLY": 1, "CREATE_NEW": 2}
+
+            entity_views = bindings if bindings else [None]
+            for binding in entity_views:
+                if binding is not None:
+                    entity_id = str(binding["entity_id"])
+                    entity_name = str(binding.get("entity_name") or entity_id)
+                    binding_role = str(binding.get("binding_role") or "")
+                    binding_key_col = str(binding.get("business_key_col") or "")
+                    entity_key_name = str(binding.get("business_key_name") or "")
+                    entity_pools = pools_by_entity.get(entity_id, [])
+                    matched_row, matched_existing, matched_primary = (
+                        _pick_entity_semantic_match(
+                            entity_pools,
+                            physical_col,
+                            comment,
+                            binding_key_col,
+                            entity_key_name,
+                            obj_key,
+                        )
+                    )
+                    if matched_row is not None:
+                        candidate_action = "BIND_SECONDARY"
+                        candidate_reason = (
+                            f"与实体 {entity_name} 已有语义字段 "
+                            f"{matched_row.get('pool_id')} 的物理列/业务键匹配，复用为副映射"
+                        )
+                        candidate_pool = matched_row
+                        candidate_existing = matched_existing or bool(existing_mapping)
+                        candidate_primary = matched_primary
+                    else:
+                        own_key = bool(
+                            binding_key_col
+                            and col_lower == binding_key_col.strip().lower()
+                        )
+                        global_owners = global_keys.get(col_lower, [])
+                        other_owner = any(
+                            str(owner.get("entity_id") or "") != entity_id
+                            for owner in global_owners
+                        )
+                        is_technical = col_lower in _TECHNICAL_JOIN_ONLY_COLUMNS
+                        is_fk_suffix = (col_lower.endswith("_id") or col_lower.endswith("_code")) and not own_key
+                        if is_technical:
+                            candidate_action = "MARK_JOIN_ONLY"
+                            candidate_reason = f"技术主键/审计列（{physical_col}），不应进入 AI 召回"
+                            candidate_pool = None
+                            candidate_existing = bool(existing_mapping)
+                            candidate_primary = True
+                        elif (other_owner or global_owners) and not own_key:
+                            candidate_action = "MARK_JOIN_ONLY"
+                            matched_desc = (global_owners or [{}])[0].get("entity_name") or (
+                                (global_owners or [{}])[0].get("business_key_name") or ""
+                            )
+                            candidate_reason = (
+                                f"跨实体外键（命中 {matched_desc or '其他实体'} 业务键 "
+                                f"{physical_col}），标记为 JOIN_ONLY 技术关联列"
+                            )
+                            candidate_pool = None
+                            candidate_existing = bool(existing_mapping)
+                            candidate_primary = True
+                        elif is_fk_suffix:
+                            candidate_action = "MARK_JOIN_ONLY"
+                            candidate_reason = (
+                                f"疑似跨实体外键列（{physical_col}），标记为 JOIN_ONLY 技术关联列"
+                            )
+                            candidate_pool = None
+                            candidate_existing = bool(existing_mapping)
+                            candidate_primary = True
+                        else:
+                            candidate_action = "CREATE_NEW"
+                            candidate_reason = f"全新业务属性或指标列：{physical_col}"
+                            candidate_pool = None
+                            candidate_existing = bool(existing_mapping)
+                            candidate_primary = True
+                    candidate_binding = binding
+                else:
+                    # 未挂载业务实体的旧对象：已有映射可复用，否则全新创建
+                    candidate_binding = None
+                    entity_id = None
+                    entity_name = None
+                    binding_role = None
+                    if existing_mapping is not None:
+                        pool_id = str(existing_mapping.get("pool_id") or "")
+                        candidate_action = "BIND_SECONDARY"
+                        candidate_reason = f"复用对象已有语义字段映射：{pool_id}"
+                        chosen_pool_row = conn.execute(
+                            "SELECT * FROM meta_field_pool WHERE pool_id = %s",
+                            (pool_id,),
+                        ).fetchone()
+                        candidate_pool = dict(chosen_pool_row) if chosen_pool_row else None
+                        candidate_existing = True
+                        candidate_primary = bool(existing_mapping.get("is_primary"))
+                    elif col_lower in _TECHNICAL_JOIN_ONLY_COLUMNS or col_lower in global_keys:
+                        candidate_action = "MARK_JOIN_ONLY"
+                        candidate_reason = f"外键/技术列（{physical_col}），标记为 JOIN_ONLY"
+                        candidate_pool = None
+                        candidate_existing = False
+                        candidate_primary = True
+                    else:
+                        candidate_action = "CREATE_NEW"
+                        candidate_reason = f"全新业务属性或指标列：{physical_col}"
+                        candidate_pool = None
+                        candidate_existing = False
+                        candidate_primary = True
+
+                if (
+                    chosen_entity is None
+                    or priority[candidate_action] < priority[chosen_action]
+                ):
+                    chosen_action = candidate_action
+                    chosen_reason = candidate_reason
+                    chosen_entity = {
+                        "entity_id": str(binding["entity_id"]) if binding else None,
+                        "entity_name": (
+                            str(binding.get("entity_name") or binding["entity_id"])
+                            if binding
+                            else None
+                        ),
+                        "binding_role": (
+                            str(binding.get("binding_role") or "") if binding else None
+                        ),
+                    }
+                    chosen_pool_row = candidate_pool
+                    chosen_existing = candidate_existing
+                    chosen_primary = candidate_primary
+                    chosen_binding = candidate_binding
+
+            if chosen_entity is None:
+                chosen_entity = {
+                    "entity_id": None,
+                    "entity_name": None,
+                    "binding_role": None,
+                }
+
+            item_entity_id = chosen_entity.get("entity_id")
+            if chosen_pool_row is not None:
+                target_pool_id = str(chosen_pool_row.get("pool_id"))
+                target_pool_name = str(chosen_pool_row.get("pool_name") or "")
+                group_id = chosen_pool_row.get("group_id")
+                ai_visible = bool(chosen_pool_row.get("ai_visible", True))
+                is_join_only = bool(chosen_pool_row.get("is_join_only", False))
+                if chosen_pool_row.get("_target_pool_id") is not None:
+                    target_pool_id = str(chosen_pool_row.get("_target_pool_id"))
+            elif chosen_action == "BIND_SECONDARY" and existing_mapping is not None:
+                target_pool_id = str(existing_mapping.get("pool_id") or "")
+                pool_meta = conn.execute(
+                    "SELECT pool_name, group_id, ai_visible, is_join_only "
+                    "FROM meta_field_pool WHERE pool_id = %s",
+                    (target_pool_id,),
+                ).fetchone()
+                target_pool_name = (
+                    str(pool_meta.get("pool_name") or "") if pool_meta else ""
+                )
+                group_id = pool_meta.get("group_id") if pool_meta else None
+                ai_visible = bool(pool_meta.get("ai_visible", True)) if pool_meta else True
+                is_join_only = (
+                    bool(pool_meta.get("is_join_only", False)) if pool_meta else False
+                )
+            else:
+                target_pool_id = None
+                target_pool_name = None
+                group_id = None
+                ai_visible = chosen_action != "MARK_JOIN_ONLY"
+                is_join_only = chosen_action == "MARK_JOIN_ONLY"
+
+            suggested_pool_id = _semantic_local_pool_id(obj_key, physical_col)
+            suggested_pool_name = comment or physical_col
+            if chosen_action == "BIND_SECONDARY":
+                ai_visible = bool(
+                    chosen_pool_row.get("ai_visible", True)
+                    if chosen_pool_row is not None
+                    else ai_visible
+                )
+                is_join_only = False
+            elif chosen_action == "MARK_JOIN_ONLY":
+                ai_visible = False
+                is_join_only = True
+
+            summary[chosen_action] = summary.get(chosen_action, 0) + 1
+            preview_columns.append(
+                {
+                    "physical_col": physical_col,
+                    "comment": comment,
+                    "inferred_type": inferred_type,
+                    "suggested_role": suggested_role,
+                    "action": chosen_action,
+                    "recommended_action": chosen_action,
+                    "suggested_action": chosen_action,
+                    "reason": chosen_reason,
+                    "pool_id": target_pool_id,
+                    "pool_name": target_pool_name,
+                    "target_pool_id": target_pool_id,
+                    "target_pool_name": target_pool_name,
+                    "recommended_pool_id": (
+                        target_pool_id
+                        if target_pool_id is not None
+                        else suggested_pool_id
+                    ),
+                    "existing_pool_id": (
+                        str(existing_mapping.get("pool_id"))
+                        if existing_mapping is not None
+                        else None
+                    ),
+                    "suggested_pool_id": (
+                        suggested_pool_id
+                        if chosen_action != "BIND_SECONDARY"
+                        else target_pool_id
+                    ),
+                    "suggested_pool_name": suggested_pool_name,
+                    "existing_mapping": chosen_existing,
+                    "is_primary": (
+                        bool(existing_mapping.get("is_primary"))
+                        if existing_mapping is not None
+                        else chosen_primary
+                    ),
+                    "entity_id": item_entity_id,
+                    "entity_ids": entity_ids,
+                    "entity_name": chosen_entity.get("entity_name"),
+                    "binding_role": chosen_entity.get("binding_role"),
+                    "ai_visible": ai_visible,
+                    "is_join_only": is_join_only,
+                    "group_id": group_id,
+                }
+            )
+    finally:
+        conn.close()
+    return {
+        "object_id": obj_key,
+        "entity_id": entity_ids[0] if entity_ids else None,
+        "entity_ids": entity_ids,
+        "entities": bindings,
+        "columns": preview_columns,
+        "summary": summary,
+    }
+
+
+def _normalize_import_payload_items(payload: Any) -> list[dict[str, Any]] | None:
+    """解析前端确认的导入动作列表，兼容 items/actions/columns 及列动作映射写法。"""
+    if payload is None:
+        return None
+    raw_items: Any = None
+    if isinstance(payload, list):
+        raw_items = payload
+    elif isinstance(payload, dict):
+        container_keys = (
+            "items",
+            "actions",
+            "columns",
+            "confirmations",
+            "selections",
+            "preview_columns",
+        )
+        found_container = False
+        for key in container_keys:
+            value = payload.get(key)
+            if isinstance(value, list):
+                raw_items = value
+                found_container = True
+                break
+            if isinstance(value, dict):
+                if any(
+                    sub_key in value
+                    for sub_key in (
+                        "physical_col",
+                        "column",
+                        "field_name",
+                        "col",
+                        "column_name",
+                        "physical_column",
+                    )
+                ):
+                    raw_items = [value]
+                else:
+                    mapped_container: list[dict[str, Any]] = []
+                    for col_key, col_value in value.items():
+                        if isinstance(col_value, str):
+                            mapped_container.append(
+                                {"physical_col": col_key, "action": col_value}
+                            )
+                        elif isinstance(col_value, dict):
+                            item = dict(col_value)
+                            item.setdefault("physical_col", col_key)
+                            mapped_container.append(item)
+                    raw_items = mapped_container
+                found_container = True
+                break
+        if not found_container:
+            if any(
+                key in payload
+                for key in (
+                    "physical_col",
+                    "column",
+                    "field_name",
+                    "col",
+                    "column_name",
+                    "physical_column",
+                )
+            ):
+                raw_items = [payload]
+            else:
+                mapped: list[dict[str, Any]] = []
+                for key, value in payload.items():
+                    if isinstance(value, str):
+                        mapped.append({"physical_col": key, "action": value})
+                    elif isinstance(value, dict):
+                        item = dict(value)
+                        item.setdefault("physical_col", key)
+                        mapped.append(item)
+                raw_items = mapped
+    if raw_items is None:
+        return None
+
+    action_aliases = {
+        "BIND_SECONDARY": "BIND_SECONDARY",
+        "SECONDARY": "BIND_SECONDARY",
+        "BIND": "BIND_SECONDARY",
+        "MARK_JOIN_ONLY": "MARK_JOIN_ONLY",
+        "JOIN_ONLY": "MARK_JOIN_ONLY",
+        "MARK": "MARK_JOIN_ONLY",
+        "CREATE_NEW": "CREATE_NEW",
+        "CREATE": "CREATE_NEW",
+        "NEW": "CREATE_NEW",
+    }
+    items: list[dict[str, Any]] = []
+    for raw in raw_items:
+        if hasattr(raw, "model_dump"):
+            raw = raw.model_dump()
+        if not isinstance(raw, dict):
+            continue
+        physical_col = str(
+            raw.get("physical_col")
+            or raw.get("column")
+            or raw.get("field_name")
+            or raw.get("col")
+            or raw.get("column_name")
+            or raw.get("physical_column")
+            or ""
+        ).strip()
+        if not physical_col:
+            continue
+        action_raw = str(
+            raw.get("action")
+            or raw.get("recommended_action")
+            or raw.get("suggested_action")
+            or raw.get("decision")
+            or raw.get("type")
+            or "CREATE_NEW"
+        ).strip().upper()
+        action = action_aliases.get(action_raw)
+        if action is None:
+            raise MetaValidationError(f"不支持的物理列导入动作：{action_raw}")
+        item = dict(raw)
+        item["physical_col"] = physical_col
+        item["action"] = action
+        items.append(item)
+    return items
+
+
+def _pool_exists(conn: Any, pool_id: str) -> Any:
+    pool_key = str(pool_id or "").strip()
+    if not pool_key:
+        return None
+    return conn.execute(
+        "SELECT * FROM meta_field_pool WHERE pool_id = %s", (pool_key,)
+    ).fetchone()
+
+
+def _resolve_bind_target_pool_id(
+    item: dict[str, Any], obj_key: str, physical_col: str
+) -> str:
+    for key in (
+        "target_pool_id",
+        "recommended_pool_id",
+        "pool_id",
+        "existing_pool_id",
+        "target_pool",
+        "semantic_field_id",
+        "suggested_pool_id",
+    ):
+        value = item.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    raise MetaValidationError(
+        f"BIND_SECONDARY 动作缺少目标语义字段 pool_id：{physical_col}"
+    )
+
+
+def _ensure_primary_mapping(
+    conn: Any, pool_id: str, obj_id: str, physical_col: str
+) -> tuple[bool, bool]:
+    """建立映射，返回 (是否新建映射, 是否为新建的主映射冲突降级)。"""
+    existing = conn.execute(
+        "SELECT mapping_id FROM meta_pool_mapping "
+        "WHERE pool_id = %s AND obj_id = %s AND field_name = %s",
+        (pool_id, obj_id, physical_col),
+    ).fetchone()
+    if existing is not None:
+        return False, False
+    conn.execute(
+        "INSERT INTO meta_pool_mapping (pool_id, obj_id, field_name, is_primary) "
+        "VALUES (%s, %s, %s, TRUE)",
+        (pool_id, obj_id, physical_col),
+    )
+    return True, True
+
+
+def _ensure_secondary_mapping(
+    conn: Any, pool_id: str, obj_id: str, physical_col: str
+) -> bool:
+    existing = conn.execute(
+        "SELECT mapping_id FROM meta_pool_mapping "
+        "WHERE pool_id = %s AND obj_id = %s AND field_name = %s",
+        (pool_id, obj_id, physical_col),
+    ).fetchone()
+    if existing is not None:
+        return False
+    conn.execute(
+        "INSERT INTO meta_pool_mapping (pool_id, obj_id, field_name, is_primary) "
+        "VALUES (%s, %s, %s, FALSE)",
+        (pool_id, obj_id, physical_col),
+    )
+    return True
+
+
+def _generate_unique_local_pool_id(
+    conn: Any, obj_key: str, physical_col: str, preferred: str | None = None
+) -> str:
+    if preferred and _pool_exists(conn, preferred) is None:
+        return preferred[:64]
+    base_pool_id = preferred[:64] if preferred else _semantic_local_pool_id(obj_key, physical_col)
+    pool_id = base_pool_id
+    suffix = 2
+    while _pool_exists(conn, pool_id) is not None:
+        pool_id = f"{base_pool_id[:56]}_{suffix}"
+        suffix += 1
+    return pool_id
+
+
+def _apply_semantic_import_actions(
+    conn: Any,
+    obj_key: str,
+    obj: dict[str, Any],
+    columns: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    bindings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    domain_id = str(obj.get("domain_id") or "dom_product").strip() or "dom_product"
+    obj_name = str(obj.get("obj_name") or obj_key)
+    columns_by_name = {
+        str(col.get("physical_col") or "").strip().lower(): col for col in columns
+    }
+    entity_ids = [str(b.get("entity_id")) for b in bindings if b.get("entity_id")]
+    default_entity_id = entity_ids[0] if entity_ids else None
+
+    created_pools = 0
+    updated_pools = 0
+    created_mappings = 0
+    synced_mappings = 0
+    bound_secondary_count = 0
+    join_only_count = 0
+    imported_columns: list[dict[str, Any]] = []
+
+    for item in items:
+        physical_col = str(item.get("physical_col") or "").strip()
+        col_meta = columns_by_name.get(physical_col.lower())
+        if col_meta is None:
+            raise MetaValidationError(
+                f"物理列 {physical_col} 不存在于数据对象 {obj_key} 的返回列："
+                f"{list(columns_by_name.keys())}"
+            )
+        action = str(item.get("action") or "CREATE_NEW").strip().upper()
+        comment = str(item.get("comment") or col_meta.get("comment") or "").strip()
+        inferred_type = str(
+            item.get("inferred_type") or col_meta.get("inferred_type") or "OTHER"
+        )
+        suggested_role = str(
+            item.get("suggested_role") or col_meta.get("suggested_role") or "DIMENSION"
+        )
+        item_entity_id = (
+            str(item.get("entity_id") or "").strip() or default_entity_id
+        )
+
+        target_pool_id: str | None = None
+        target_pool_name: str = ""
+        status = "created"
+        pool_ai_visible: bool | None = None
+        pool_is_join_only: bool | None = None
+
+        if action == "BIND_SECONDARY":
+            target_pool_id = _resolve_bind_target_pool_id(item, obj_key, physical_col)
+            pool_row = _pool_exists(conn, target_pool_id)
+            if pool_row is None:
+                raise MetaValidationError(
+                    f"BIND_SECONDARY 目标语义字段不存在：{target_pool_id}"
+                )
+            target_pool_name = str(pool_row.get("pool_name") or target_pool_id)
+            if _ensure_secondary_mapping(conn, target_pool_id, obj_key, physical_col):
+                created_mappings += 1
+            else:
+                synced_mappings += 1
+            bound_secondary_count += 1
+            status = "bound_secondary"
+            pool_ai_visible = bool(pool_row.get("ai_visible", True))
+            pool_is_join_only = bool(pool_row.get("is_join_only", False))
+
+        elif action == "MARK_JOIN_ONLY":
+            preferred_pool_id = (
+                str(
+                    item.get("suggested_pool_id")
+                    or item.get("pool_id")
+                    or item.get("target_pool_id")
+                    or ""
+                ).strip()
+                or None
+            )
+            # 优先复用该对象该列已有的 LOCAL_FIELD 语义字段
+            existing_local = conn.execute(
+                "SELECT m.mapping_id, m.pool_id, p.pool_name "
+                "FROM meta_pool_mapping m "
+                "JOIN meta_field_pool p ON p.pool_id = m.pool_id "
+                "WHERE m.obj_id = %s AND lower(m.field_name) = lower(%s) "
+                "  AND p.scope_type = 'LOCAL_FIELD' "
+                "ORDER BY m.mapping_id LIMIT 1",
+                (obj_key, physical_col),
+            ).fetchone()
+            if existing_local is not None:
+                target_pool_id = str(existing_local["pool_id"])
+                target_pool_name = str(
+                    existing_local.get("pool_name") or target_pool_id
+                )
+                conn.execute(
+                    "UPDATE meta_field_pool SET ai_visible = FALSE, is_join_only = TRUE, "
+                    "updated_at = now() WHERE pool_id = %s",
+                    (target_pool_id,),
+                )
+                updated_pools += 1
+                if _ensure_primary_mapping(conn, target_pool_id, obj_key, physical_col)[0]:
+                    created_mappings += 1
+                else:
+                    synced_mappings += 1
+                status = "marked_join_only"
+            else:
+                target_pool_id = _generate_unique_local_pool_id(
+                    conn, obj_key, physical_col, preferred_pool_id
+                )
+                target_pool_name = comment or physical_col
+                data_type = _semantic_pool_data_type(inferred_type)
+                is_time_axis = str(inferred_type or "").upper() == "DATE"
+                conn.execute(
+                    "INSERT INTO meta_field_pool "
+                    "(pool_id, pool_name, pool_desc, data_type, unit, lock_level, "
+                    " is_time_axis, synonyms, status, domain_id, pool_kind, additivity, "
+                    " scope_type, owner_object_id, column_comment, entity_id, "
+                    " ai_visible, is_join_only) "
+                    "VALUES (%s, %s, %s, %s, NULL, 'SOFT', %s, %s, 'ACTIVE', %s, "
+                    " 'BASE', 'ADDITIVE', 'LOCAL_FIELD', %s, %s, %s, FALSE, TRUE)",
+                    (
+                        target_pool_id,
+                        target_pool_name,
+                        comment or f"{obj_name} 列 {physical_col}（仅关联外键）",
+                        data_type,
+                        is_time_axis,
+                        [],
+                        domain_id,
+                        obj_key,
+                        comment,
+                        item_entity_id,
+                    ),
+                )
+                created_pools += 1
+                if _ensure_primary_mapping(conn, target_pool_id, obj_key, physical_col)[0]:
+                    created_mappings += 1
+                else:
+                    synced_mappings += 1
+                status = "marked_join_only"
+            join_only_count += 1
+            pool_ai_visible = False
+            pool_is_join_only = True
+
+        else:
+            # CREATE_NEW：全新业务属性/指标列
+            requested_pool_id = str(
+                item.get("pool_id") or item.get("suggested_pool_id") or ""
+            ).strip() or None
+            existing_pool = (
+                _pool_exists(conn, requested_pool_id) if requested_pool_id else None
+            )
+            if existing_pool is not None:
+                target_pool_id = str(existing_pool["pool_id"])
+                target_pool_name = str(
+                    existing_pool.get("pool_name")
+                    or item.get("pool_name")
+                    or comment
+                    or physical_col
+                )
+                if _ensure_secondary_mapping(conn, target_pool_id, obj_key, physical_col):
+                    created_mappings += 1
+                else:
+                    synced_mappings += 1
+                status = "synced"
+                pool_ai_visible = bool(existing_pool.get("ai_visible", True))
+                pool_is_join_only = bool(existing_pool.get("is_join_only", False))
+            else:
+                target_pool_id = _generate_unique_local_pool_id(
+                    conn, obj_key, physical_col, requested_pool_id
+                )
+                target_pool_name = str(
+                    item.get("pool_name") or comment or physical_col
+                ).strip()
+                pool_desc = str(
+                    item.get("pool_desc") or comment or f"{obj_name} 列 {physical_col}"
+                )
+                data_type = str(
+                    item.get("data_type") or _semantic_pool_data_type(inferred_type)
+                )
+                is_time_axis = bool(
+                    item.get("is_time_axis")
+                    if "is_time_axis" in item
+                    else str(inferred_type or "").upper() == "DATE"
+                )
+                additivity = str(
+                    item.get("agg_rule") or item.get("additivity") or "ADDITIVE"
+                ).strip().upper()
+                if additivity not in _ALLOWED_ADDITIVITIES:
+                    additivity = "ADDITIVE"
+                synonyms = item.get("synonyms") or []
+                if not isinstance(synonyms, list):
+                    synonyms = []
+                group_id = str(item.get("group_id") or "").strip() or None
+                if group_id is not None:
+                    group_exists = conn.execute(
+                        "SELECT 1 FROM meta_field_group WHERE group_id = %s",
+                        (group_id,),
+                    ).fetchone()
+                    if group_exists is None:
+                        group_id = None
+                ai_visible = bool(item.get("ai_visible", True))
+                is_join_only = bool(item.get("is_join_only", False))
+                if is_join_only and "ai_visible" not in item:
+                    ai_visible = False
+                conn.execute(
+                    "INSERT INTO meta_field_pool "
+                    "(pool_id, pool_name, pool_desc, data_type, unit, lock_level, "
+                    " is_time_axis, synonyms, status, domain_id, pool_kind, additivity, "
+                    " scope_type, owner_object_id, column_comment, entity_id, "
+                    " group_id, ai_visible, is_join_only) "
+                    "VALUES (%s, %s, %s, %s, %s, 'SOFT', %s, %s, 'ACTIVE', %s, "
+                    " 'BASE', %s, 'LOCAL_FIELD', %s, %s, %s, %s, %s, %s)",
+                    (
+                        target_pool_id,
+                        target_pool_name,
+                        pool_desc,
+                        data_type,
+                        item.get("unit"),
+                        is_time_axis,
+                        [str(entry) for entry in synonyms],
+                        domain_id,
+                        additivity,
+                        obj_key,
+                        comment,
+                        item_entity_id,
+                        group_id,
+                        ai_visible,
+                        is_join_only,
+                    ),
+                )
+                created_pools += 1
+                # 新池无主映射冲突，直接建主映射
+                conn.execute(
+                    "INSERT INTO meta_pool_mapping "
+                    "(pool_id, obj_id, field_name, is_primary) "
+                    "VALUES (%s, %s, %s, TRUE)",
+                    (target_pool_id, obj_key, physical_col),
+                )
+                created_mappings += 1
+                pool_ai_visible = ai_visible
+                pool_is_join_only = is_join_only
+                status = "created"
+
+        # 显式切换 ai_visible / is_join_only（仅当请求显式携带且目标池存在）
+        if target_pool_id is not None and (
+            "ai_visible" in item or "is_join_only" in item
+        ):
+            explicit_updates: dict[str, Any] = {}
+            if "ai_visible" in item and item.get("ai_visible") is not None:
+                explicit_updates["ai_visible"] = bool(item["ai_visible"])
+            if "is_join_only" in item and item.get("is_join_only") is not None:
+                join_only = bool(item["is_join_only"])
+                explicit_updates["is_join_only"] = join_only
+                if join_only and "ai_visible" not in item:
+                    explicit_updates["ai_visible"] = False
+            if explicit_updates:
+                set_clause = ", ".join(f"{column} = %s" for column in explicit_updates)
+                conn.execute(
+                    f"UPDATE meta_field_pool SET {set_clause}, updated_at = now() "
+                    "WHERE pool_id = %s",
+                    list(explicit_updates.values()) + [target_pool_id],
+                )
+                if action != "MARK_JOIN_ONLY" or "ai_visible" in item or "is_join_only" in item:
+                    updated_pools += 1
+                pool_ai_visible = bool(
+                    explicit_updates.get(
+                        "ai_visible", pool_ai_visible if pool_ai_visible is not None else True
+                    )
+                )
+                pool_is_join_only = bool(
+                    explicit_updates.get(
+                        "is_join_only",
+                        pool_is_join_only if pool_is_join_only is not None else False,
+                    )
+                )
+
+        imported_columns.append(
+            {
+                "physical_col": physical_col,
+                "pool_id": str(target_pool_id or ""),
+                "pool_name": target_pool_name,
+                "comment": comment,
+                "inferred_type": inferred_type,
+                "suggested_role": suggested_role,
+                "status": status,
+                "action": action,
+                "recommended_action": action,
+                "target_pool_id": target_pool_id,
+                "ai_visible": pool_ai_visible,
+                "is_join_only": pool_is_join_only,
+                "entity_id": item_entity_id,
+                "group_id": item.get("group_id"),
+            }
+        )
+
+    return {
+        "object_id": obj_key,
+        "imported_count": len(imported_columns),
+        "created_pools": created_pools,
+        "updated_pools": updated_pools,
+        "created_mappings": created_mappings,
+        "synced_mappings": synced_mappings,
+        "bound_secondary_count": bound_secondary_count,
+        "join_only_count": join_only_count,
+        "columns": imported_columns,
+    }
+
+
+def import_semantic_fields(
+    object_id: str, payload: Any = None
+) -> dict[str, Any]:
     """解析数据对象显式 SQL 输出列并一键导入/同步 LOCAL_FIELD 语义字段与主映射。"""
     obj_key = str(object_id or "").strip()
     if not obj_key:
@@ -1222,22 +2289,34 @@ def import_semantic_fields(object_id: str) -> dict[str, Any]:
     if obj_row is None:
         raise MetaNotFoundError(f"数据对象不存在：{obj_key}")
     obj = dict(obj_row)
+    payload_items = _normalize_import_payload_items(payload)
+    columns = _inspect_object_columns(
+        obj_key, obj, allow_star=payload_items is not None
+    )
+    if payload_items is not None:
+        if not columns:
+            raise MetaValidationError(f"数据对象 {obj_key} 未返回任何物理列")
+        conn = get_meta_conn()
+        try:
+            bindings = _load_object_bindings(conn, obj_key)
+            result = _apply_semantic_import_actions(
+                conn, obj_key, obj, columns, payload_items, bindings
+            )
+            conn.commit()
+            return result
+        except MetaValidationError:
+            conn.rollback()
+            raise
+        except psycopg.IntegrityError as exc:
+            conn.rollback()
+            raise MetaValidationError(f"语义字段导入失败：{exc}") from exc
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     datasource_id = str(obj.get("datasource_id") or "ds_default_pg")
     sql_template = str(obj.get("sql_template") or "").strip()
-    try:
-        inspection = sql_expander.inspect_and_expand_sql(
-            datasource_id, sql_template
-        )
-    except sql_expander.SqlExpandNotFoundError as exc:
-        raise MetaNotFoundError(str(exc)) from exc
-    except sql_expander.SqlExpandError as exc:
-        raise MetaValidationError(str(exc)) from exc
-    if inspection.get("has_star"):
-        raise MetaValidationError(
-            "对象 SQL 仍包含 SELECT * / t.*，请先使用自动展开功能转换为显式字段并保存"
-        )
-
-    columns = list(inspection.get("columns") or [])
     domain_id = str(obj.get("domain_id") or "dom_product").strip() or "dom_product"
     obj_name = str(obj.get("obj_name") or obj_key)
     created_pools = 0
@@ -1378,6 +2457,8 @@ def import_semantic_fields(object_id: str) -> dict[str, Any]:
         "updated_pools": updated_pools,
         "created_mappings": created_mappings,
         "synced_mappings": synced_mappings,
+        "bound_secondary_count": 0,
+        "join_only_count": 0,
         "columns": imported_columns,
     }
 
@@ -2292,6 +3373,9 @@ def _snapshot_pool_entry(row: Any) -> dict[str, Any]:
         "column_comment": str(row.get("column_comment") or ""),
         "entity_id": row.get("entity_id"),
         "dict_id": row.get("dict_id"),
+        "group_id": row.get("group_id"),
+        "ai_visible": bool(row.get("ai_visible", True)),
+        "is_join_only": bool(row.get("is_join_only", False)),
     }
 
 
@@ -2831,7 +3915,13 @@ def get_full_snapshot() -> dict[str, Any]:
             master_alias_rows = conn.execute(
                 "SELECT * FROM meta_master_alias ORDER BY entity_id, alias_id"
             ).fetchall()
-        except Exception:  # noqa: BLE001 - 兼容尚未执行 phase7a 迁移的元数据库
+            field_group_rows = conn.execute(
+                "SELECT * FROM meta_field_group ORDER BY entity_id, sort_order, group_id"
+            ).fetchall()
+            business_rule_rows = conn.execute(
+                "SELECT * FROM meta_business_rule ORDER BY rule_type, rule_id"
+            ).fetchall()
+        except Exception:  # noqa: BLE001 - 兼容尚未执行 phase7a/phase10a 迁移的元数据库
             asset_entity_rows = []
             asset_binding_rows = []
             asset_relation_rows = []
@@ -2840,6 +3930,8 @@ def get_full_snapshot() -> dict[str, Any]:
             dict_override_rows = []
             master_source_rows = []
             master_alias_rows = []
+            field_group_rows = []
+            business_rule_rows = []
     finally:
         conn.close()
 
@@ -2976,6 +4068,12 @@ def get_full_snapshot() -> dict[str, Any]:
         if not isinstance(raw_keys, list):
             raw_keys = []
         join_keys = [dict(item) for item in raw_keys if isinstance(item, dict)]
+        raw_override = row.get("physical_override_json")
+        if isinstance(raw_override, str):
+            try:
+                raw_override = json.loads(raw_override)
+            except json.JSONDecodeError:
+                raw_override = {}
         entity_relations.append(
             {
                 "relation_id": str(row["relation_id"]),
@@ -2989,6 +4087,9 @@ def get_full_snapshot() -> dict[str, Any]:
                 ],
                 "join_keys": join_keys,
                 "join_keys_json": join_keys,
+                "physical_override_json": (
+                    raw_override if isinstance(raw_override, dict) else {}
+                ),
                 "time_align_mode": str(row.get("time_align_mode") or "NONE"),
                 "is_active": bool(row.get("is_active", True)),
                 "updated_at": _to_iso(row.get("updated_at")),
@@ -3051,6 +4152,46 @@ def get_full_snapshot() -> dict[str, Any]:
         }
         for row in master_alias_rows
     ]
+
+    # Phase 10A：实体字段分组（业务主题面，不参与 JOIN 拓扑）与业务口径规则
+    field_groups: list[dict[str, Any]] = [
+        {
+            "group_id": str(row["group_id"]),
+            "entity_id": str(row["entity_id"]),
+            "group_name": str(row.get("group_name") or ""),
+            "trigger_keywords": [
+                str(item) for item in (row.get("trigger_keywords") or [])
+            ],
+            "sort_order": int(row.get("sort_order") or 0),
+            "description": str(row.get("description") or ""),
+            "updated_at": _to_iso(row.get("updated_at")),
+        }
+        for row in field_group_rows
+    ]
+    business_rules: list[dict[str, Any]] = []
+    for row in business_rule_rows:
+        raw_expr = row.get("filter_expr_json")
+        if isinstance(raw_expr, str):
+            try:
+                raw_expr = json.loads(raw_expr)
+            except json.JSONDecodeError:
+                raw_expr = {}
+        business_rules.append(
+            {
+                "rule_id": str(row["rule_id"]),
+                "rule_name": str(row.get("rule_name") or ""),
+                "rule_type": str(row.get("rule_type") or ""),
+                "domain_id": row.get("domain_id"),
+                "entity_id": row.get("entity_id"),
+                "trigger_keywords": [
+                    str(item) for item in (row.get("trigger_keywords") or [])
+                ],
+                "filter_expr_json": raw_expr if isinstance(raw_expr, dict) else {},
+                "rule_prompt_text": str(row.get("rule_prompt_text") or ""),
+                "is_active": bool(row.get("is_active", True)),
+                "updated_at": _to_iso(row.get("updated_at")),
+            }
+        )
 
     # 将 Phase 7A 业务实体并入 entities：
     # 与旧 meta_entity_config 指向同一源对象的条目合并，保留 entity_index_key / records
@@ -3126,6 +4267,7 @@ def get_full_snapshot() -> dict[str, Any]:
     return {
         "domains": domains,
         "pools": pools,
+        "fields": pools,
         "broken_pools": broken_pools,
         "few_shots": few_shots,
         "entities": entities,
@@ -3133,6 +4275,8 @@ def get_full_snapshot() -> dict[str, Any]:
         "dictionaries": dictionaries,
         "master_value_sources": master_value_sources,
         "master_aliases": master_aliases,
+        "field_groups": field_groups,
+        "business_rules": business_rules,
         "model_routes": model_routes,
         "relations": relations,
         "objects": objects_meta,

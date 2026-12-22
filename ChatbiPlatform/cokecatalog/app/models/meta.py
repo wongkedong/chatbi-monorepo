@@ -183,6 +183,9 @@ class FieldPoolCreate(BaseModel):
     column_comment: str = ""
     entity_id: str | None = None
     dict_id: str | None = None
+    group_id: str | None = None
+    ai_visible: bool = True
+    is_join_only: bool = False
 
 
 class FieldPoolUpdate(BaseModel):
@@ -208,6 +211,9 @@ class FieldPoolUpdate(BaseModel):
     column_comment: str | None = None
     entity_id: str | None = None
     dict_id: str | None = None
+    group_id: str | None = None
+    ai_visible: bool | None = None
+    is_join_only: bool | None = None
 
 
 class FieldPoolOut(BaseModel):
@@ -236,6 +242,9 @@ class FieldPoolOut(BaseModel):
     column_comment: str = ""
     entity_id: str | None = None
     dict_id: str | None = None
+    group_id: str | None = None
+    ai_visible: bool = True
+    is_join_only: bool = False
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -335,6 +344,13 @@ class SemanticFieldImportColumn(BaseModel):
     inferred_type: str = ""
     suggested_role: str = ""
     status: str = "created"
+    action: str | None = None
+    recommended_action: str | None = None
+    target_pool_id: str | None = None
+    ai_visible: bool | None = None
+    is_join_only: bool | None = None
+    entity_id: str | None = None
+    group_id: str | None = None
 
 
 class SemanticFieldImportResponse(BaseModel):
@@ -344,7 +360,46 @@ class SemanticFieldImportResponse(BaseModel):
     updated_pools: int = 0
     created_mappings: int = 0
     synced_mappings: int = 0
+    bound_secondary_count: int = 0
+    join_only_count: int = 0
     columns: list[SemanticFieldImportColumn] = Field(default_factory=list)
+
+
+class SemanticFieldPreviewColumn(BaseModel):
+    physical_col: str
+    comment: str = ""
+    inferred_type: str = "OTHER"
+    suggested_role: str = "DIMENSION"
+    action: str = "CREATE_NEW"
+    recommended_action: str = "CREATE_NEW"
+    suggested_action: str = "CREATE_NEW"
+    reason: str = ""
+    pool_id: str | None = None
+    pool_name: str | None = None
+    target_pool_id: str | None = None
+    target_pool_name: str | None = None
+    recommended_pool_id: str | None = None
+    existing_pool_id: str | None = None
+    suggested_pool_id: str | None = None
+    suggested_pool_name: str | None = None
+    existing_mapping: bool = False
+    is_primary: bool = False
+    entity_id: str | None = None
+    entity_ids: list[str] = Field(default_factory=list)
+    entity_name: str | None = None
+    binding_role: str | None = None
+    ai_visible: bool = True
+    is_join_only: bool = False
+    group_id: str | None = None
+
+
+class SemanticFieldImportPreviewResponse(BaseModel):
+    object_id: str
+    entity_id: str | None = None
+    entity_ids: list[str] = Field(default_factory=list)
+    entities: list[dict[str, Any]] = Field(default_factory=list)
+    columns: list[SemanticFieldPreviewColumn] = Field(default_factory=list)
+    summary: dict[str, int] = Field(default_factory=dict)
 
 
 class MappingCreate(BaseModel):

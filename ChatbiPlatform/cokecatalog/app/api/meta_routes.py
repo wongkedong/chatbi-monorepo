@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from app.models.meta import (
     BatchCreatePoolsRequest,
@@ -41,6 +41,7 @@ from app.models.meta import (
     RlsRuleCreate,
     RlsRuleOut,
     RlsRuleUpdate,
+    SemanticFieldImportPreviewResponse,
     SemanticFieldImportResponse,
     SyncAIResponse,
 )
@@ -155,13 +156,29 @@ def inspect_and_expand_sql(payload: InspectAndExpandSqlRequest) -> dict:
 
 
 @router.post(
+    "/objects/{object_id}/import-preview",
+    response_model=SemanticFieldImportPreviewResponse,
+    dependencies=[Depends(require_roles(["ADMIN"]))],
+)
+def preview_semantic_import(object_id: str) -> dict:
+    """扫描物理对象全部列并返回智能推荐动作（BIND_SECONDARY / MARK_JOIN_ONLY / CREATE_NEW）。"""
+    return _call(meta_service.preview_semantic_import, object_id)
+
+
+@router.post(
     "/objects/{object_id}/import-semantic-fields",
     response_model=SemanticFieldImportResponse,
     dependencies=[Depends(require_roles(["ADMIN"]))],
 )
-async def import_semantic_fields(object_id: str) -> dict:
-    """将数据对象显式 SQL 的输出列一键导入/同步为 LOCAL_FIELD 语义字段与主映射。"""
-    result = _call(meta_service.import_semantic_fields, object_id)
+async def import_semantic_fields(
+    object_id: str, payload: Any = Body(default=None)
+) -> dict:
+    """将数据对象显式 SQL 的输出列一键导入/同步为 LOCAL_FIELD 语义字段与映射。
+
+    支持可选请求体按前端确认动作（BIND_SECONDARY / MARK_JOIN_ONLY / CREATE_NEW）一次性落地，
+    并可在语义字段上切换 ai_visible 与 is_join_only；不传请求体时保持旧版全量创建行为。
+    """
+    result = _call(meta_service.import_semantic_fields, object_id, payload)
     await _sync_ai_index()
     return result
 

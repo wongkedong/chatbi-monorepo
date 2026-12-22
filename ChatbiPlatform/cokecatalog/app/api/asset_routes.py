@@ -10,6 +10,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.models.assets import (
+    BusinessRuleCreate,
+    BusinessRuleOut,
+    BusinessRuleUpdate,
     DictPhysicalOverrideOut,
     DictionaryItemOut,
     DictionaryOut,
@@ -31,7 +34,13 @@ from app.models.assets import (
 )
 from app.models.meta import DeleteResponse
 from app.security.auth import require_roles
-from app.services import dictionary_service, entity_service, master_value_service, meta_service
+from app.services import (
+    business_rule_service,
+    dictionary_service,
+    entity_service,
+    master_value_service,
+    meta_service,
+)
 from app.services.master_value_service import MasterValueSyncError
 
 router = APIRouter(
@@ -255,6 +264,56 @@ async def delete_entity_relation(relation_id: str) -> DeleteResponse:
     _call(entity_service.delete_relation, relation_id)
     await _sync_ai_index()
     return DeleteResponse(success=True, message=f"业务实体关系 {relation_id} 已删除")
+
+
+# ---------------------------------------------------------------------------
+# 业务口径与规则 CRUD（第 7 个资产模块）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/business-rules", response_model=list[BusinessRuleOut])
+def list_business_rules(
+    rule_type: str | None = Query(default=None),
+    domain_id: str | None = Query(default=None),
+    entity_id: str | None = Query(default=None),
+    is_active: bool | None = Query(default=None),
+) -> list[dict[str, Any]]:
+    return _call(
+        business_rule_service.list_business_rules,
+        rule_type=rule_type,
+        domain_id=domain_id,
+        entity_id=entity_id,
+        is_active=is_active,
+    )
+
+
+@router.post("/business-rules", response_model=BusinessRuleOut)
+async def create_business_rule(payload: BusinessRuleCreate) -> dict[str, Any]:
+    result = _call(business_rule_service.create_business_rule, payload)
+    await _sync_ai_index()
+    return result
+
+
+@router.get("/business-rules/{rule_id}", response_model=BusinessRuleOut)
+def get_business_rule(rule_id: str) -> dict[str, Any]:
+    return _call(business_rule_service.get_business_rule, rule_id)
+
+
+@router.put("/business-rules/{rule_id}", response_model=BusinessRuleOut)
+@router.patch("/business-rules/{rule_id}", response_model=BusinessRuleOut)
+async def update_business_rule(
+    rule_id: str, payload: BusinessRuleUpdate
+) -> dict[str, Any]:
+    result = _call(business_rule_service.update_business_rule, rule_id, payload)
+    await _sync_ai_index()
+    return result
+
+
+@router.delete("/business-rules/{rule_id}", response_model=DeleteResponse)
+async def delete_business_rule(rule_id: str) -> DeleteResponse:
+    _call(business_rule_service.delete_business_rule, rule_id)
+    await _sync_ai_index()
+    return DeleteResponse(success=True, message=f"业务口径规则 {rule_id} 已删除")
 
 
 # ---------------------------------------------------------------------------
