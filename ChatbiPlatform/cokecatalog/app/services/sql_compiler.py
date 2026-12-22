@@ -839,6 +839,11 @@ def _build_columns_meta(
                 "pool_id": item.pool_id,
                 "pool_name": str(pool.get("pool_name") or item.pool_id),
                 "dict_id": dict_id,
+                "data_type": str(pool.get("data_type") or "").strip().upper() or None,
+                "unit": pool.get("unit"),
+                "additivity": str(pool.get("additivity") or "").strip().upper() or None,
+                "pool_kind": str(pool.get("pool_kind") or "BASE").strip().upper(),
+                "is_time_axis": bool(pool.get("is_time_axis", False)),
             }
         )
     return columns_meta

@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     DB_POOL_MAX_SIZE: int = 10
     STATEMENT_TIMEOUT_MS: int = 15000
 
+    # Phase 9：截断伴随全局聚合短超时（秒）与单次展示上限默认值
+    COMPANION_AGG_TIMEOUT_SEC: float = 3.5
+    SUMMARY_PREVIEW_MAX_ROWS: int = 1000
+    SUMMARY_SAMPLE_ROWS: int = 10
+
     @property
     def wh_admin_user(self) -> str:
         return self.WH_ADMIN_USER or self.POSTGRES_USER

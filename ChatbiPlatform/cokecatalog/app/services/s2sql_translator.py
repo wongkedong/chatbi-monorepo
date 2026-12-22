@@ -1028,6 +1028,11 @@ def _build_columns_meta_and_masks(
                     "pool_id": pool_id,
                     "pool_name": str(pool.get("pool_name") or pool_id),
                     "dict_id": str(pool.get("dict_id") or "").strip() or None,
+                    "data_type": str(pool.get("data_type") or "").strip().upper() or None,
+                    "unit": pool.get("unit"),
+                    "additivity": str(pool.get("additivity") or "").strip().upper() or None,
+                    "pool_kind": str(pool.get("pool_kind") or "BASE").strip().upper(),
+                    "is_time_axis": bool(pool.get("is_time_axis", False)),
                 }
             )
             masking_rule = str(pool.get("masking_rule") or "NONE").strip().upper() or "NONE"
