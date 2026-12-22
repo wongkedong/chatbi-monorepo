@@ -22,6 +22,7 @@ from app.services import (
     prompt_builder,
     recall_service,
     rewrite_service,
+    summary_service,
 )
 from app.services.core_client import (
     CoreServiceClientError,
@@ -154,6 +155,14 @@ class NlgStreamRequest(BaseModel):
     caliber_card: dict[str, Any] = Field(default_factory=dict)
     columns: list[str] = Field(default_factory=list)
     rows_preview: list[Any] = Field(default_factory=list)
+
+
+class SummaryStreamRequest(BaseModel):
+    """受控 NLG 流式总结入参：仅脱敏回译后的 Fact Pack，不接收任何数据库连接信息。"""
+
+    fact_pack: dict[str, Any] = Field(default_factory=dict)
+    model_version: str | None = None
+    correction_feedback: str | list[str] | None = None
 
 
 class ChartRecommendRequest(BaseModel):
@@ -496,6 +505,40 @@ async def nlg_stream(payload: NlgStreamRequest) -> StreamingResponse:
                 caliber_card=payload.caliber_card,
                 columns=payload.columns,
                 rows_preview=payload.rows_preview,
+            ):
+                if not delta:
+                    continue
+                data = json.dumps({"delta": delta}, ensure_ascii=False)
+                yield f"data: {data}\n\n"
+            yield "data: [DONE]\n\n"
+        finally:
+            observe_llm_latency(time.perf_counter() - started)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@router.post(
+    "/summary/stream",
+    dependencies=[Depends(verify_internal_token)],
+)
+async def summary_stream(payload: SummaryStreamRequest) -> StreamingResponse:
+    """受控 NLG 流式总结：基于 Fact Pack 逐句 SSE 推送，严格零数据库/零 Redis。"""
+
+    async def event_generator():
+        started = time.perf_counter()
+        try:
+            async for delta in summary_service.stream_summary(
+                payload.fact_pack,
+                model_version=payload.model_version,
+                correction_feedback=payload.correction_feedback,
             ):
                 if not delta:
                     continue

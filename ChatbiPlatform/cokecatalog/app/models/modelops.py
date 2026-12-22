@@ -280,6 +280,8 @@ class ModelRouteBase(BaseModel):
     description: str = ""
     engine_mode: str = "DSL"
     sc_votes: int = Field(default=1, ge=1, le=9)
+    summary_model_version: str | None = None
+    summary_enabled: bool = True
 
     @field_validator("engine_mode")
     @classmethod
@@ -287,6 +289,18 @@ class ModelRouteBase(BaseModel):
         text = str(value or "DSL").strip().upper()
         if text not in {"DSL", "S2SQL", "AUTO"}:
             raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+        return text
+
+    @field_validator("summary_model_version")
+    @classmethod
+    def _check_summary_model_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        if len(text) > 128:
+            raise ValueError("summary_model_version 长度不能超过 128")
         return text
 
 
@@ -307,6 +321,8 @@ class ModelRouteUpdate(BaseModel):
     description: str | None = None
     engine_mode: str | None = None
     sc_votes: int | None = Field(default=None, ge=1, le=9)
+    summary_model_version: str | None = None
+    summary_enabled: bool | None = None
 
     @field_validator("engine_mode")
     @classmethod
@@ -316,6 +332,18 @@ class ModelRouteUpdate(BaseModel):
         text = str(value).strip().upper()
         if text not in {"DSL", "S2SQL", "AUTO"}:
             raise ValueError("engine_mode 仅支持 DSL / S2SQL / AUTO")
+        return text
+
+    @field_validator("summary_model_version")
+    @classmethod
+    def _check_summary_model_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        if len(text) > 128:
+            raise ValueError("summary_model_version 长度不能超过 128")
         return text
 
 
@@ -331,6 +359,8 @@ class ModelRouteOut(BaseModel):
     description: str = ""
     engine_mode: str = "DSL"
     sc_votes: int = 1
+    summary_model_version: str | None = None
+    summary_enabled: bool = True
     created_at: str | None = None
     updated_at: str | None = None
 

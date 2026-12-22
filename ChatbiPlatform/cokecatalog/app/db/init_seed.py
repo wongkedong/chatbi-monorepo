@@ -41,6 +41,7 @@ PHASE6A_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase6
 PHASE6B_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase6b.sql"
 PHASE7A_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase7a.sql"
 PHASE8_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase8.sql"
+PHASE9_MIGRATION_SQL = Path(__file__).resolve().parent / "migrations" / "phase9.sql"
 
 # Phase 3B-1 默认本地 Mock Webhook 告警通道（固定 UUID 保证幂等）
 DEFAULT_ALERT_CHANNEL_ID = "3b100000-0000-4000-8000-000000000001"
@@ -980,6 +981,11 @@ def _apply_phase8_migration(cur: psycopg.Cursor) -> None:
     cur.execute(PHASE8_MIGRATION_SQL.read_text(encoding="utf-8"))
 
 
+def _apply_phase9_migration(cur: psycopg.Cursor) -> None:
+    """应用 phase9.sql 幂等迁移：ModelOps SUMMARY 阶段独立模型绑定与开关。"""
+    cur.execute(PHASE9_MIGRATION_SQL.read_text(encoding="utf-8"))
+
+
 def seed_metadata(conn: psycopg.Connection) -> None:
     """重建并灌入元数据库（幂等）。"""
     with conn.cursor() as cur:
@@ -1068,6 +1074,8 @@ def seed_metadata(conn: psycopg.Connection) -> None:
         _apply_phase7a_migration(cur)
         # Phase 8 幂等迁移：双引擎契约、两段式解析产物与记忆回流表
         _apply_phase8_migration(cur)
+        # Phase 9 幂等迁移：ModelOps SUMMARY 阶段独立模型绑定与开关
+        _apply_phase9_migration(cur)
     conn.commit()
 
 

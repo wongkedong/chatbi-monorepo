@@ -51,6 +51,12 @@ def _row_to_route(row: Any) -> dict[str, Any]:
         "description": str(row.get("description") or ""),
         "engine_mode": str(row.get("engine_mode") or "DSL").strip().upper() or "DSL",
         "sc_votes": int(row.get("sc_votes") or 1),
+        "summary_model_version": (
+            str(row.get("summary_model_version")).strip()
+            if row.get("summary_model_version")
+            else None
+        ),
+        "summary_enabled": bool(row.get("summary_enabled", True)),
         "created_at": _to_iso(row.get("created_at")),
         "updated_at": _to_iso(row.get("updated_at")),
     }
@@ -88,6 +94,17 @@ def _validate_weight(value: Any) -> int:
     if weight < 0 or weight > 100:
         raise ModelRouteValidationError("traffic_weight 必须为 0~100 的整数")
     return weight
+
+
+def _normalize_summary_model_version(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) > 128:
+        raise ModelRouteValidationError("summary_model_version 长度不能超过 128")
+    return text
 
 
 def _assert_has_enabled_fallback(conn: psycopg.Connection) -> None:
@@ -146,6 +163,10 @@ def create_model_route(payload: Any) -> dict[str, Any]:
     is_fallback = bool(data.get("is_fallback", False))
     is_enabled = bool(data.get("is_enabled", True))
     description = str(data.get("description") or "")
+    summary_model_version = _normalize_summary_model_version(
+        data.get("summary_model_version")
+    )
+    summary_enabled = bool(data.get("summary_enabled", True))
 
     conn = get_meta_conn()
     try:
@@ -162,8 +183,9 @@ def create_model_route(payload: Any) -> dict[str, Any]:
         row = conn.execute(
             "INSERT INTO ai_model_route "
             "(route_id, display_name, adapter_model_name, prompt_mode, traffic_weight, "
-            " domain_pinning, is_fallback, is_enabled, description, engine_mode, sc_votes) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            " domain_pinning, is_fallback, is_enabled, description, engine_mode, sc_votes, "
+            " summary_model_version, summary_enabled) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
             (
                 route_id,
                 display_name,
@@ -176,6 +198,8 @@ def create_model_route(payload: Any) -> dict[str, Any]:
                 description,
                 engine_mode,
                 sc_votes,
+                summary_model_version,
+                summary_enabled,
             ),
         ).fetchone()
         _assert_has_enabled_fallback(conn)
@@ -242,6 +266,12 @@ def update_model_route(route_id: str, payload: Any) -> dict[str, Any]:
             updates["engine_mode"] = _validate_engine_mode(data["engine_mode"])
         if "sc_votes" in data and data["sc_votes"] is not None:
             updates["sc_votes"] = _validate_sc_votes(data["sc_votes"])
+        if "summary_model_version" in data:
+            updates["summary_model_version"] = _normalize_summary_model_version(
+                data["summary_model_version"]
+            )
+        if "summary_enabled" in data and data["summary_enabled"] is not None:
+            updates["summary_enabled"] = bool(data["summary_enabled"])
 
         if updates:
             set_clause = ", ".join(f"{column} = %s" for column in updates)
@@ -295,6 +325,43 @@ def delete_model_route(route_id: str) -> None:
         raise
     finally:
         conn.close()
+
+
+def resolve_summary_model_config() -> dict[str, Any]:
+    """解析 SUMMARY 阶段生效的独立模型绑定与开关（不改变主解析路由选择）。"""
+    result: dict[str, Any] = {
+        "summary_enabled": True,
+        "summary_model_version": None,
+        "route_id": None,
+        "adapter_model_name": None,
+    }
+    conn = get_meta_conn()
+    try:
+        row = conn.execute(
+            "SELECT route_id, adapter_model_name, summary_model_version, summary_enabled "
+            "FROM ai_model_route WHERE is_enabled = TRUE "
+            "ORDER BY is_fallback DESC, traffic_weight DESC, route_id ASC LIMIT 1"
+        ).fetchone()
+    except Exception:  # noqa: BLE001 - 未执行 phase9 迁移时安全回退默认
+        row = None
+    finally:
+        conn.close()
+    if row is None:
+        return result
+    summary_model = row.get("summary_model_version")
+    summary_enabled_value = row.get("summary_enabled")
+    return {
+        "summary_enabled": (
+            True if summary_enabled_value is None else bool(summary_enabled_value)
+        ),
+        "summary_model_version": (
+            str(summary_model).strip() if summary_model else None
+        ),
+        "route_id": str(row.get("route_id") or "") or None,
+        "adapter_model_name": (
+            str(row.get("adapter_model_name") or "") or None
+        ),
+    }
 
 
 async def notify_model_routes_changed() -> bool:

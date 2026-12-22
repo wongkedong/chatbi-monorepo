@@ -123,6 +123,12 @@ def normalize_route(raw: dict[str, Any]) -> dict[str, Any]:
         "description": str(route.get("description") or ""),
         "engine_mode": engine_mode,
         "sc_votes": sc_votes,
+        "summary_model_version": (
+            str(route.get("summary_model_version")).strip()
+            if route.get("summary_model_version")
+            else None
+        ),
+        "summary_enabled": _as_bool(route.get("summary_enabled"), True),
     }
 
 
@@ -259,3 +265,25 @@ def select_route(
     if selected is not None:
         return selected
     return get_fallback_route()
+
+
+def get_summary_route_config() -> dict[str, Any]:
+    """返回 SUMMARY 阶段独立模型绑定（不影响主解析 select_route 结果）。"""
+    enabled = _enabled_routes()
+    candidates = sorted(
+        enabled,
+        key=lambda item: (
+            not bool(item.get("is_fallback")),
+            -int(item.get("traffic_weight") or 0),
+            item["route_id"],
+        ),
+    )
+    for route in candidates:
+        if not route.get("summary_enabled", True):
+            continue
+        return {
+            "enabled": True,
+            "model_version": route.get("summary_model_version") or None,
+            "route_id": route.get("route_id"),
+        }
+    return {"enabled": False, "model_version": None, "route_id": None}

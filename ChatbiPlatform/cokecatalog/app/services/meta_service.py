@@ -3111,6 +3111,12 @@ def get_full_snapshot() -> dict[str, Any]:
             "description": str(row.get("description") or ""),
             "engine_mode": str(row.get("engine_mode") or "DSL"),
             "sc_votes": int(row.get("sc_votes") or 1),
+            "summary_model_version": (
+                str(row.get("summary_model_version")).strip()
+                if row.get("summary_model_version")
+                else None
+            ),
+            "summary_enabled": bool(row.get("summary_enabled", True)),
         }
         for row in route_rows
     ]
